@@ -1,6 +1,9 @@
 //! The BorrowDisc window: boots the BIOS from the data folder and shows the
 //! picture.
 
+// Release builds are started from a shortcut: no console window.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::io::Write;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -13,28 +16,35 @@ use eframe::egui;
 const FRAME_TIME: Duration = Duration::from_nanos(16_715_000);
 
 struct App {
-    system: System,
+    /// `None` if booting failed; `error` then says why.
+    system: Option<System>,
     texture: Option<egui::TextureHandle>,
     next_frame: Instant,
-    /// Why emulation stopped, if it did.
+    /// Why there is no picture, or why it stopped.
     error: Option<String>,
 }
 
 impl App {
     fn emulate_frame(&mut self) {
-        if let Err(stop) = self.system.run_frame() {
+        let Some(system) = &mut self.system else {
+            return;
+        };
+        if let Err(stop) = system.run_frame() {
             self.error = Some(format!(
                 "Not implemented yet: opcode {:#010x} at {:#010x}",
                 stop.opcode, stop.pc
             ));
         }
-        let text = self.system.take_tty();
+        let text = system.take_tty();
         // Losing console output must not stop the emulator.
         let _ = std::io::stdout().write_all(&text);
     }
 
     fn update_texture(&mut self, ctx: &egui::Context) {
-        let frame = self.system.bus.gpu.frame();
+        let Some(system) = &self.system else {
+            return;
+        };
+        let frame = system.bus.gpu.frame();
         let image =
             egui::ColorImage::from_rgba_unmultiplied([frame.width, frame.height], &frame.rgba);
         let options = egui::TextureOptions::LINEAR;
@@ -102,12 +112,10 @@ fn boot() -> Result<System, String> {
 }
 
 fn main() -> ExitCode {
-    let system = match boot() {
-        Ok(system) => system,
-        Err(message) => {
-            eprintln!("{message}");
-            return ExitCode::FAILURE;
-        }
+    // Shown in the window: a shortcut has no console to print to.
+    let (system, error) = match boot() {
+        Ok(system) => (Some(system), None),
+        Err(message) => (None, Some(format!("{message}\n\nThen restart BorrowDisc."))),
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([960.0, 720.0]),
@@ -117,7 +125,7 @@ fn main() -> ExitCode {
         system,
         texture: None,
         next_frame: Instant::now(),
-        error: None,
+        error,
     };
     match eframe::run_native("BorrowDisc", options, Box::new(|_| Ok(Box::new(app)))) {
         Ok(()) => ExitCode::SUCCESS,

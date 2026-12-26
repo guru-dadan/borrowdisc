@@ -90,3 +90,11 @@ File yang sudah ada tidak boleh ditimpa saat folder disiapkan. Path diurus `crat
 - Satu commit untuk satu perubahan logis.
 - Perbaikan akurasi disertai test yang menunjukkan perilakunya.
 - Perilaku hardware yang belum pasti diberi komentar `// UNVERIFIED:` beserta sumbernya.
+
+## Rilis
+
+- Versi ada di `[workspace.package]` pada `Cargo.toml`, dimulai dari 0.0.1.
+- Rilis dibuat manual: GitHub > Actions > **Release** > **Run workflow** (branch `main`).
+- Hasil rilis: installer `BorrowDisc-Setup-x.y.z.exe` (script `installer/borrowdisc.iss`, Inno Setup). Mulai rilis kedua ada juga `BorrowDisc-Update-x.y.z.zip` untuk diekstrak menimpa instalasi di `%LOCALAPPDATA%\Programs\BorrowDisc`.
+- `AppId` di script installer tidak boleh diganti, dan installer tidak boleh menyentuh `Documents/BorrowDisc`.
+- Workflow menolak versi yang tidak lebih tinggi dari tag `vx.y.z` yang sudah ada. Untuk rilis baru, naikkan versi, jalankan `cargo update --workspace`, commit, push, lalu klik.

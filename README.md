@@ -10,6 +10,12 @@ Open the lid, swap the disc, and close it again, just like on the
 real console. This makes it possible to use discs that need a swap,
 such as cheat discs.
 
+## Install and update (Windows)
+
+From the Releases page, run `BorrowDisc-Setup-x.y.z.exe`. To update, run
+the newer installer, or close BorrowDisc and extract
+`BorrowDisc-Update-x.y.z.zip` into `%LOCALAPPDATA%\Programs\BorrowDisc`.
+
 ## Games and BIOS
 
 BorrowDisc does not include or share any games or BIOS files.

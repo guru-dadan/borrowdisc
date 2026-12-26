@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 borrowdisc-core = { path = "../core" }
-borrowdisc-data = { version = "0.1.0", path = "../data" }
+borrowdisc-data = { path = "../data" }
 
 [lints]
 workspace = true

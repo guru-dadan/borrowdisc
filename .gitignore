@@ -1,5 +1,6 @@
 # Rust build output
 /target/
+/dist/
 
 # BIOS, disc images, memory cards and save states must never be committed
 /bios/

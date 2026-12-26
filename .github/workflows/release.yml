@@ -1,0 +1,92 @@
+name: Release
+
+# Manual only: Actions tab > Release > Run workflow.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Two clicks must not build the same version twice.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      previous: ${{ steps.version.outputs.previous }}
+    steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "Releases are built from main only."
+          exit 1
+      - uses: actions/checkout@v7
+      - id: version
+        name: Compare the version with the released ones
+        shell: bash
+        run: |
+          version="$(cargo metadata --no-deps --format-version 1 |
+            jq -r '.packages[] | select(.name == "borrowdisc-gui") | .version')"
+          tags="$(git ls-remote --tags origin | sed -n 's|.*refs/tags/||p')"
+          bash .github/scripts/check-version.sh "$version" <<< "$tags"
+          # Empty for the first release, which needs no update package.
+          previous="$(sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' <<< "$tags" | sort -V | tail -n 1)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check-version
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check-version.outputs.version }}
+      PREVIOUS: ${{ needs.check-version.outputs.previous }}
+      # Link the C runtime statically so players need no extra install.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      - run: rustup default stable
+      - run: cargo test --workspace --locked
+      - run: cargo build --workspace --release --locked
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          function Find-Compiler {
+            Get-Item "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue |
+              Select-Object -Last 1 -ExpandProperty FullName
+          }
+          $iscc = Find-Compiler
+          if (-not $iscc) {
+            choco install innosetup --yes --no-progress
+            $iscc = Find-Compiler
+          }
+          if (-not $iscc) { throw "Inno Setup is not available" }
+          & $iscc "/DAppVersion=$env:VERSION" installer\borrowdisc.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # For existing installs: unpack over the program folder.
+      - name: Build the update package
+        if: env.PREVIOUS != ''
+        shell: pwsh
+        run: |
+          Compress-Archive -DestinationPath "dist/BorrowDisc-Update-$env:VERSION.zip" -Path target/release/borrowdisc-gui.exe, target/release/borrowdisc-cli.exe, LICENSE, README.md
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Creating the release also creates the v-tag that blocks a rebuild.
+        run: |
+          notes="New install: run BorrowDisc-Setup-$VERSION.exe."
+          if [[ -n "$PREVIOUS" ]]; then
+            notes+=$'\n\n'"Update from an older version: close BorrowDisc and extract BorrowDisc-Update-$VERSION.zip into %LOCALAPPDATA%\\Programs\\BorrowDisc, replacing the files. Running the new installer works too."
+          fi
+          gh release create "v$VERSION" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "BorrowDisc $VERSION" \
+            --notes "$notes" \
+            --generate-notes

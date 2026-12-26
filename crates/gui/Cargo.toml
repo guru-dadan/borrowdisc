@@ -8,8 +8,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-borrowdisc-core = { version = "0.1.0", path = "../core" }
-borrowdisc-data = { version = "0.1.0", path = "../data" }
+borrowdisc-core = { path = "../core" }
+borrowdisc-data = { path = "../data" }
 eframe = "0.38.1"
 
 [lints]
