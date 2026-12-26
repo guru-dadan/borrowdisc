@@ -15,7 +15,7 @@ Setiap fase selesai kalau **kriteria selesai**-nya terpenuhi, bukan berdasarkan 
 
 - [x] Cargo workspace: `crates/core`, `crates/cli`
 - [x] `.gitignore`: tambah `target/`, file BIOS, dan image disc
-- [ ] CI GitHub Actions: `fmt`, `clippy`, `test` (workflow sudah ditulis, belum pernah dijalankan)
+- [x] CI GitHub Actions: `fmt`, `clippy`, `test`
 - [x] Isi `.github/dependabot.yml` (`cargo` dan `github-actions`)
 - [x] Ganti `SECURITY.md` yang masih berisi template
 
