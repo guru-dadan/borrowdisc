@@ -15,6 +15,9 @@ such as cheat discs.
 BorrowDisc does not include or share any games or BIOS files.
 Use discs and files you own.
 
+Settings, BIOS and saves live in `Documents/BorrowDisc`. Copy your
+BIOS dump into its `bios` folder.
+
 ## License
 
 GPL-3.0

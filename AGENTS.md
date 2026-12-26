@@ -6,7 +6,7 @@ Pengetahuan umum untuk siapa pun (manusia atau agen AI) yang mengerjakan repo in
 
 BorrowDisc: emulator PS1 dengan Rust, lisensi GPL-3.0. Fitur pembeda: kontrol tutup disc seperti konsol asli (buka, ganti disc, tutup) kapan saja saat berjalan.
 
-Status: Fase 0, baru kerangka workspace dan belum ada emulasi. Urutan kerja ada di [ROADMAP.md](ROADMAP.md).
+Status: Fase 1, interpreter CPU sudah mem-boot BIOS SCPH-1001 sampai output TTY, tetapi belum diuji dengan test ROM. Urutan kerja ada di [ROADMAP.md](ROADMAP.md).
 
 ## Struktur rencana
 
@@ -14,6 +14,7 @@ Status: Fase 0, baru kerangka workspace dan belum ada emulasi. Urutan kerja ada 
 |---|---|
 | `crates/core` | Emulasi: CPU, bus, DMA, GPU, GTE, SPU, CD-ROM, MDEC, SIO, timer |
 | `crates/cli` | Runner headless untuk test dan debugging |
+| `crates/data` | Folder data pengguna: pengaturan, BIOS, save |
 | `crates/gui` | Jendela, audio, input, UI (usulan: egui + wgpu) |
 | `tests/` | Test integrasi dengan test ROM |
 
@@ -66,6 +67,18 @@ Perilaku yang ditiru, **cocokkan dengan psx-spx dan test sebelum dianggap benar*
 - [ps1-tests](https://github.com/JaCzekanski/ps1-tests) (MIT): test CPU, GPU, GTE, DMA, SPU, MDEC, timer, dan `cdrom/disc-swap`.
 - [PCSX-Redux](https://github.com/pcsx-redux/pcsx-redux) (tertulis GPL-2.0): acuan fitur dan debugger. Jangan menyalin kode tanpa memeriksa lisensi di header file tersebut; GPL-2.0-only tidak bisa digabung dengan GPL-3.0.
 - [OpenBIOS](https://github.com/pcsx-redux/nugget): BIOS pengganti gratis, bisa dipakai untuk pengembangan. Periksa lisensinya sebelum didistribusikan.
+
+## Folder data pengguna
+
+Semua milik pengguna ada di `Documents/BorrowDisc` (bisa dipindah lewat variabel `BORROWDISC_HOME`), bukan di repo atau folder program:
+
+```
+BorrowDisc/
+  settings.ini
+  bios/  games/  memcards/  savestates/  screenshots/  logs/
+```
+
+File yang sudah ada tidak boleh ditimpa saat folder disiapkan. Path diurus `crates/data`, sedangkan `core` tidak mengenal folder ini.
 
 ## BIOS dan game
 

@@ -1,0 +1,176 @@
+//! The user data folder, `Documents/BorrowDisc` by default.
+//!
+//! Everything that belongs to the user (settings, BIOS images, saves) lives
+//! there, never next to the program or in the repository.
+
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+/// Overrides the location of the data folder.
+pub const HOME_VARIABLE: &str = "BORROWDISC_HOME";
+
+const SETTINGS_FILE: &str = "settings.ini";
+const BIOS_SIZE: u64 = 512 * 1024;
+
+const DEFAULT_SETTINGS: &str = "\
+# BorrowDisc settings
+
+# BIOS file name inside the bios folder. Leave empty to use the only one there.
+bios =
+";
+
+const SUBFOLDERS: [&str; 6] = [
+    "bios",
+    "games",
+    "memcards",
+    "savestates",
+    "screenshots",
+    "logs",
+];
+
+#[derive(Debug)]
+pub struct DataDir {
+    root: PathBuf,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum BiosChoice {
+    Found(PathBuf),
+    /// The bios folder holds no 512 KB file.
+    Missing,
+    /// Several candidates and no `bios` setting to pick one.
+    Ambiguous(Vec<String>),
+}
+
+impl DataDir {
+    /// `$BORROWDISC_HOME`, else `BorrowDisc` in the user's documents (or home)
+    /// folder. `None` if the system reports neither.
+    pub fn default_location() -> Option<Self> {
+        if let Some(path) = std::env::var_os(HOME_VARIABLE).filter(|v| !v.is_empty()) {
+            return Some(Self::at(path));
+        }
+        let parent = dirs::document_dir().or_else(dirs::home_dir)?;
+        Some(Self::at(parent.join("BorrowDisc")))
+    }
+
+    pub fn at(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn bios_dir(&self) -> PathBuf {
+        self.root.join("bios")
+    }
+
+    /// Creates any missing folder and the settings file. Existing files are
+    /// left alone.
+    pub fn create(&self) -> io::Result<()> {
+        for name in SUBFOLDERS {
+            fs::create_dir_all(self.root.join(name))?;
+        }
+        let settings = self.root.join(SETTINGS_FILE);
+        match fs::File::create_new(settings) {
+            Ok(mut file) => io::Write::write_all(&mut file, DEFAULT_SETTINGS.as_bytes()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The value of `key` in the settings file, if it is set and not empty.
+    fn setting(&self, key: &str) -> io::Result<Option<String>> {
+        let text = fs::read_to_string(self.root.join(SETTINGS_FILE))?;
+        Ok(text
+            // Notepad may add a byte order mark.
+            .trim_start_matches('\u{FEFF}')
+            .lines()
+            .filter(|line| !line.trim_start().starts_with('#'))
+            .filter_map(|line| line.split_once('='))
+            .find(|(name, _)| name.trim() == key)
+            .map(|(_, value)| value.trim().to_owned())
+            .filter(|value| !value.is_empty()))
+    }
+
+    /// Picks the BIOS image named in the settings, or the only one present.
+    pub fn bios(&self) -> io::Result<BiosChoice> {
+        if let Some(name) = self.setting("bios")? {
+            return Ok(BiosChoice::Found(self.bios_dir().join(name)));
+        }
+        let mut names = Vec::new();
+        for entry in fs::read_dir(self.bios_dir())? {
+            let entry = entry?;
+            let metadata = entry.metadata()?;
+            if metadata.is_file() && metadata.len() == BIOS_SIZE {
+                names.push(entry.file_name().to_string_lossy().into_owned());
+            }
+        }
+        names.sort();
+        Ok(match names.as_slice() {
+            [] => BiosChoice::Missing,
+            [name] => BiosChoice::Found(self.bios_dir().join(name)),
+            _ => BiosChoice::Ambiguous(names),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fresh data folder in the system temp directory, removed on drop.
+    struct Temp(DataDir);
+
+    impl Temp {
+        fn new(name: &str) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("borrowdisc-{name}-{}", std::process::id()));
+            let data = DataDir::at(root);
+            data.create().unwrap();
+            Self(data)
+        }
+
+        fn add_bios(&self, name: &str, size: u64) {
+            let file = fs::File::create(self.0.bios_dir().join(name)).unwrap();
+            file.set_len(size).unwrap();
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(self.0.root());
+        }
+    }
+
+    #[test]
+    fn create_makes_the_folders_and_keeps_edited_settings() {
+        let temp = Temp::new("create");
+        for name in SUBFOLDERS {
+            assert!(temp.0.root().join(name).is_dir(), "{name}");
+        }
+        let settings = temp.0.root().join(SETTINGS_FILE);
+        fs::write(&settings, "bios = mine.bin\n").unwrap();
+        temp.0.create().unwrap();
+        assert_eq!(fs::read_to_string(settings).unwrap(), "bios = mine.bin\n");
+    }
+
+    #[test]
+    fn bios_selection() {
+        let temp = Temp::new("bios");
+        temp.add_bios("notes.txt", 10);
+        assert_eq!(temp.0.bios().unwrap(), BiosChoice::Missing);
+
+        temp.add_bios("a.bin", BIOS_SIZE);
+        let only = temp.0.bios_dir().join("a.bin");
+        assert_eq!(temp.0.bios().unwrap(), BiosChoice::Found(only));
+
+        temp.add_bios("b.bin", BIOS_SIZE);
+        let both = vec!["a.bin".to_owned(), "b.bin".to_owned()];
+        assert_eq!(temp.0.bios().unwrap(), BiosChoice::Ambiguous(both));
+
+        fs::write(temp.0.root().join(SETTINGS_FILE), "\u{FEFF}bios = b.bin\n").unwrap();
+        let chosen = temp.0.bios_dir().join("b.bin");
+        assert_eq!(temp.0.bios().unwrap(), BiosChoice::Found(chosen));
+    }
+}

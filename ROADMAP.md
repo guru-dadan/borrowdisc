@@ -23,13 +23,19 @@ Setiap fase selesai kalau **kriteria selesai**-nya terpenuhi, bukan berdasarkan 
 
 ## Fase 1: CPU dan memori
 
-- [ ] Peta memori dan bus (RAM, scratchpad, BIOS ROM, register I/O)
-- [ ] Interpreter MIPS R3000A, termasuk branch delay slot dan load delay slot
-- [ ] COP0: exception dan interrupt
-- [ ] Loader PS-EXE
-- [ ] Output TTY BIOS ke terminal
+- [x] Peta memori dan bus (RAM, scratchpad, BIOS ROM, register I/O)
+- [x] Interpreter MIPS R3000A, termasuk branch delay slot dan load delay slot
+- [x] COP0: exception dan interrupt
+- [x] Loader PS-EXE
+- [x] Output TTY BIOS ke terminal (sudah dicek dengan BIOS SCPH-1001)
 
 **Selesai kalau:** BIOS berjalan sampai mencetak teks ke TTY, dan test CPU lulus.
+
+## Folder data pengguna
+
+- [x] `Documents/BorrowDisc` dengan subfolder dan `settings.ini`
+- [x] CLI memakai BIOS dari folder `bios/`
+- [ ] Memory card, save state, screenshot, dan log ditulis ke subfoldernya (menyusul fiturnya)
 
 ## Fase 2: DMA, timer, interrupt, GPU dasar
 
