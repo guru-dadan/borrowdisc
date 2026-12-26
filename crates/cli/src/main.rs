@@ -6,10 +6,11 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use borrowdisc_core::exe::Exe;
+use borrowdisc_core::gpu::Frame;
 use borrowdisc_core::system::System;
 use borrowdisc_data::{BiosChoice, DataDir};
 
-const USAGE: &str = "usage: borrowdisc-cli [--bios FILE | --no-bios] [--exe FILE] [--steps COUNT]";
+const USAGE: &str = "usage: borrowdisc-cli [--bios FILE | --no-bios] [--exe FILE] [--steps COUNT] [--screenshot FILE.ppm]";
 const DEFAULT_STEPS: u64 = 200_000_000;
 
 #[derive(Default)]
@@ -18,6 +19,7 @@ struct Options {
     no_bios: bool,
     exe: Option<String>,
     steps: Option<u64>,
+    screenshot: Option<String>,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
@@ -31,6 +33,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         match flag.as_str() {
             "--bios" => options.bios = Some(value),
             "--exe" => options.exe = Some(value),
+            "--screenshot" => options.screenshot = Some(value),
             "--steps" => options.steps = Some(value.parse().map_err(|_| USAGE)?),
             _ => return Err(USAGE.into()),
         }
@@ -81,6 +84,7 @@ fn run(options: Options) -> Result<(), String> {
 
     let mut stdout = std::io::stdout();
     let steps = options.steps.unwrap_or(DEFAULT_STEPS);
+    let mut failure = None;
     for _ in 0..steps {
         // With a BIOS, wait for it to set up the kernel before loading.
         if (bios.is_none() || system.at_shell_entry())
@@ -90,12 +94,13 @@ fn run(options: Options) -> Result<(), String> {
                 .load_exe(&exe)
                 .map_err(|e| format!("cannot load PS-EXE: {e:?}"))?;
         }
-        system.step().map_err(|stop| {
-            format!(
+        if let Err(stop) = system.step() {
+            failure = Some(format!(
                 "not implemented: opcode {:#010x} at {:#010x}",
                 stop.opcode, stop.pc
-            )
-        })?;
+            ));
+            break;
+        }
         let text = system.take_tty();
         if !text.is_empty() {
             stdout
@@ -104,8 +109,24 @@ fn run(options: Options) -> Result<(), String> {
                 .map_err(|error| error.to_string())?;
         }
     }
-    eprintln!("\nstopped after {steps} steps at {:#010x}", system.cpu.pc());
-    Ok(())
+    eprintln!(
+        "\nstopped at {:#010x} after {} frames",
+        system.cpu.pc(),
+        system.bus.gpu.frames()
+    );
+    // Taken even after a failure, to show how far the picture got.
+    if let Some(path) = &options.screenshot {
+        save_ppm(path, &system.bus.gpu.frame()).map_err(|error| format!("{path}: {error}"))?;
+    }
+    failure.map_or(Ok(()), Err)
+}
+
+fn save_ppm(path: &str, frame: &Frame) -> std::io::Result<()> {
+    let mut file = format!("P6\n{} {}\n255\n", frame.width, frame.height).into_bytes();
+    for pixel in frame.rgba.as_chunks::<4>().0 {
+        file.extend_from_slice(&pixel[..3]);
+    }
+    std::fs::write(path, file)
 }
 
 fn main() -> ExitCode {

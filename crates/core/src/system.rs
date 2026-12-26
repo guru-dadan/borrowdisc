@@ -13,6 +13,10 @@ const DEFAULT_STACK: u32 = 0x801F_FF00;
 
 const JR_RA: u32 = 0x03E0_0008;
 
+/// UNVERIFIED approximation: the average cost of an instruction, standing in for
+/// memory wait states until timing is emulated.
+const CYCLES_PER_INSTRUCTION: u32 = 2;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum LoadError {
     /// A BIOS image must be exactly 512 KB.
@@ -91,7 +95,18 @@ impl System {
     /// Executes one instruction.
     pub fn step(&mut self) -> Result<(), Unimplemented> {
         self.watch_tty();
-        self.cpu.step(&mut self.bus)
+        self.cpu.step(&mut self.bus)?;
+        self.bus.tick(CYCLES_PER_INSTRUCTION);
+        Ok(())
+    }
+
+    /// Runs until the next VBlank.
+    pub fn run_frame(&mut self) -> Result<(), Unimplemented> {
+        let frame = self.bus.gpu.frames();
+        while self.bus.gpu.frames() == frame {
+            self.step()?;
+        }
+        Ok(())
     }
 
     /// Returns and clears the text printed so far.

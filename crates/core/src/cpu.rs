@@ -201,7 +201,7 @@ impl Cpu {
         self.jump_to(handler);
     }
 
-    fn fetch(&mut self, bus: &Bus) -> Result<u32, Fault> {
+    fn fetch(&mut self, bus: &mut Bus) -> Result<u32, Fault> {
         let pc = self.pc;
         if !pc.is_multiple_of(4) || (self.cop0.user_mode() && pc >= 0x8000_0000) {
             self.cop0.bad_vaddr = pc;
@@ -225,7 +225,7 @@ impl Cpu {
         Ok(())
     }
 
-    fn load_memory(&mut self, bus: &Bus, address: u32, width: Width) -> Result<u32, Fault> {
+    fn load_memory(&mut self, bus: &mut Bus, address: u32, width: Width) -> Result<u32, Fault> {
         self.check_address(address, width, Exception::AddressLoad)?;
         // The data cache is not emulated: isolated loads read as zero.
         if self.cop0.cache_isolated() {
@@ -455,7 +455,7 @@ impl Cpu {
         self.lo = lo;
     }
 
-    fn coprocessor(&mut self, bus: &Bus, i: Instruction, t: u32) -> Result<(), Stop> {
+    fn coprocessor(&mut self, bus: &mut Bus, i: Instruction, t: u32) -> Result<(), Stop> {
         let number = i.op() & 3;
         if !self.cop0.usable(number) {
             return Err(Fault(Exception::CoprocessorUnusable, number).into());

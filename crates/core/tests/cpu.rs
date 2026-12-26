@@ -188,7 +188,7 @@ fn misaligned_access_records_the_bad_address() {
 
 #[test]
 fn isolated_stores_do_not_reach_ram() {
-    let system = run(&[
+    let mut system = run(&[
         i(0x0F, T1, 0, 1),                             // lui t1, 0x0001 (SR.IsC)
         0x10 << 26 | 0x04 << 21 | T1 << 16 | 12 << 11, // mtc0 t1, sr
         i(0x2B, T0, T0, 0),                            // sw t0, 0(t0)
@@ -200,8 +200,8 @@ fn isolated_stores_do_not_reach_ram() {
 fn a_pending_interrupt_is_taken_when_enabled() {
     let mut system = machine(&[NOP]);
     system.cpu.cop0.write(12, 0x0401); // IM2 and IEc
-    system.bus.irq_status = 1;
-    system.bus.irq_mask = 1;
+    system.bus.irq.status = 1;
+    system.bus.irq.mask = 1;
     step(&mut system, 1);
     assert_eq!(exception_code(&system), 0x00);
     assert_eq!(system.cpu.cop0.epc, BASE);

@@ -2,6 +2,11 @@
 //!
 //! Source: <https://psx-spx.consoledev.net/memorymap/>
 
+use crate::dma::{self, Dma};
+use crate::gpu::Gpu;
+use crate::irq::{self, Irq};
+use crate::timers::Timers;
+
 pub const RAM_SIZE: usize = 2 * 1024 * 1024;
 pub const BIOS_SIZE: usize = 512 * 1024;
 const SCRATCHPAD_SIZE: usize = 1024;
@@ -10,7 +15,17 @@ const IO_SIZE: usize = 4 * 1024;
 const IO_BASE: u32 = 0x1F80_1000;
 const I_STAT: u32 = IO_BASE + 0x070;
 const I_MASK: u32 = IO_BASE + 0x074;
-const GPUSTAT: u32 = IO_BASE + 0x814;
+const JOY_STAT: u32 = IO_BASE + 0x044;
+const DMA_START: u32 = IO_BASE + 0x080;
+const DMA_END: u32 = IO_BASE + 0x100;
+const TIMER_START: u32 = IO_BASE + 0x100;
+const TIMER_END: u32 = IO_BASE + 0x130;
+const GP0: u32 = IO_BASE + 0x810;
+const GP1: u32 = IO_BASE + 0x814;
+const SPU_CONTROL: u32 = IO_BASE + 0xDAA;
+const SPU_STATUS: u32 = IO_BASE + 0xDAE;
+/// Longest linked list followed, so that a looping list cannot hang.
+const LIST_LIMIT: u32 = 0x10_0000;
 const CACHE_CONTROL: u32 = 0xFFFE_0130;
 
 /// Access width in bytes.
@@ -33,8 +48,10 @@ pub struct Bus {
     /// reads return the last value written.
     io: [u8; IO_SIZE],
     cache_control: u32,
-    pub irq_status: u16,
-    pub irq_mask: u16,
+    pub irq: Irq,
+    pub gpu: Gpu,
+    timers: Timers,
+    dma: Dma,
 }
 
 fn read_le(memory: &[u8], offset: usize, width: Width) -> u32 {
@@ -74,8 +91,10 @@ impl Bus {
             bios: vec![0; BIOS_SIZE].into_boxed_slice(),
             io: [0; IO_SIZE],
             cache_control: 0,
-            irq_status: 0,
-            irq_mask: 0,
+            irq: Irq::default(),
+            gpu: Gpu::default(),
+            timers: Timers::default(),
+            dma: Dma::default(),
         }
     }
 
@@ -89,11 +108,17 @@ impl Bus {
     }
 
     pub fn irq_pending(&self) -> bool {
-        self.irq_status & self.irq_mask != 0
+        self.irq.pending()
+    }
+
+    /// Advances the hardware by `cycles` CPU cycles.
+    pub fn tick(&mut self, cycles: u32) {
+        let video = self.gpu.tick(cycles, &mut self.irq);
+        self.timers.tick(cycles, video, &mut self.irq);
     }
 
     /// Reads a naturally aligned value.
-    pub fn read(&self, address: u32, width: Width) -> Result<u32, BusError> {
+    pub fn read(&mut self, address: u32, width: Width) -> Result<u32, BusError> {
         debug_assert_eq!(address % width as u32, 0);
         if address & !3 == CACHE_CONTROL {
             return Ok(self.cache_control);
@@ -142,23 +167,120 @@ impl Bus {
         Ok(())
     }
 
-    fn read_io(&self, physical: u32, width: Width) -> u32 {
+    fn read_io(&mut self, physical: u32, width: Width) -> u32 {
         let shift = 8 * (physical & 3);
         match physical & !3 {
-            I_STAT => u32::from(self.irq_status) >> shift,
-            I_MASK => u32::from(self.irq_mask) >> shift,
-            // UNVERIFIED: stub reporting "ready" until the GPU exists (Phase 2).
-            GPUSTAT => 0x1C00_0000 >> shift,
+            I_STAT => u32::from(self.irq.status) >> shift,
+            I_MASK => u32::from(self.irq.mask) >> shift,
+            DMA_START..DMA_END => self.dma.read((physical & !3) - DMA_START) >> shift,
+            TIMER_START..TIMER_END => self.timers.read((physical & !3) - TIMER_START) >> shift,
+            GP0 => self.gpu.read() >> shift,
+            GP1 => self.gpu.status() >> shift,
+            // UNVERIFIED stubs until SIO (Phase 3) and SPU (Phase 5) exist:
+            // the port is always ready, and the SPU status follows control.
+            JOY_STAT => 0x0000_0005 >> shift,
+            _ if physical == SPU_STATUS => {
+                let offset = (SPU_CONTROL - IO_BASE) as usize;
+                read_le(&self.io, offset, Width::Half) & 0x3F
+            }
             _ => read_le(&self.io, (physical - IO_BASE) as usize, width),
         }
     }
 
     fn write_io(&mut self, physical: u32, width: Width, value: u32) {
-        match physical {
-            // Writing 0 acknowledges a bit, writing 1 leaves it unchanged.
-            I_STAT => self.irq_status &= value as u16,
-            I_MASK => self.irq_mask = value as u16 & 0x07FF,
+        let shift = 8 * (physical & 3);
+        match physical & !3 {
+            I_STAT if shift == 0 => self.irq.acknowledge(value as u16),
+            I_MASK if shift == 0 => self.irq.set_mask(value as u16),
+            DMA_START..DMA_END => {
+                let mask = (u32::MAX >> (32 - 8 * width as u32)) << shift;
+                let offset = (physical & !3) - DMA_START;
+                if self.dma.write(offset, value << shift, mask) {
+                    self.irq.raise(irq::DMA);
+                }
+                self.run_dma();
+            }
+            TIMER_START..TIMER_END if shift == 0 => {
+                self.timers.write(physical - TIMER_START, value);
+            }
+            GP0 => self.gpu.gp0(value),
+            GP1 => self.gpu.gp1(value),
             _ => write_le(&mut self.io, (physical - IO_BASE) as usize, width, value),
+        }
+    }
+
+    /// Runs every DMA channel that was started. Transfers finish instantly.
+    fn run_dma(&mut self) {
+        while let Some(n) = self.dma.ready() {
+            match n {
+                dma::GPU => self.dma_gpu(),
+                dma::OTC => self.dma_ordering_table(),
+                // The other devices are not emulated: the data is dropped.
+                _ => {}
+            }
+            if self.dma.complete(n) {
+                self.irq.raise(irq::DMA);
+            }
+        }
+    }
+
+    fn ram_word(&self, address: u32) -> u32 {
+        read_le(&self.ram, address as usize & (RAM_SIZE - 4), Width::Word)
+    }
+
+    fn set_ram_word(&mut self, address: u32, value: u32) {
+        let offset = address as usize & (RAM_SIZE - 4);
+        write_le(&mut self.ram, offset, Width::Word, value);
+    }
+
+    fn dma_gpu(&mut self) {
+        let channel = self.dma.channels[dma::GPU];
+        let mut address = channel.madr;
+        if channel.sync_mode() == 2 {
+            // Each node: next address in bits 0-23, word count above.
+            for _ in 0..LIST_LIMIT {
+                let header = self.ram_word(address);
+                for index in 0..header >> 24 {
+                    let word = self.ram_word(address.wrapping_add(4 + 4 * index));
+                    self.gpu.gp0(word);
+                }
+                address = header & 0x00FF_FFFF;
+                // The end marker is FFFFFFh.
+                if address & 0x0080_0000 != 0 {
+                    break;
+                }
+            }
+        } else {
+            for _ in 0..channel.words() {
+                if channel.from_ram() {
+                    let word = self.ram_word(address);
+                    self.gpu.gp0(word);
+                } else {
+                    let word = self.gpu.read();
+                    self.set_ram_word(address, word);
+                }
+                address = address.wrapping_add(channel.step());
+            }
+        }
+        if channel.sync_mode() != 0 {
+            self.dma.channels[dma::GPU].madr = address & 0x00FF_FFFF;
+        }
+    }
+
+    /// Builds an empty ordering table, from the end towards lower addresses.
+    fn dma_ordering_table(&mut self) {
+        let channel = self.dma.channels[dma::OTC];
+        let words = channel.words();
+        let mut address = channel.madr;
+        for index in 0..words {
+            let next = address.wrapping_sub(4);
+            let value = if index + 1 == words {
+                0x00FF_FFFF
+            } else {
+                next & 0x00FF_FFFF
+            };
+            self.set_ram_word(address, value);
+            address = next;
         }
     }
 }
@@ -187,7 +309,7 @@ mod tests {
 
     #[test]
     fn unmapped_addresses_fail() {
-        let bus = Bus::new();
+        let mut bus = Bus::new();
         for address in [0x1000_0000, 0x2000_0000, 0xC000_0000] {
             assert_eq!(bus.read(address, Width::Word), Err(BusError));
         }
@@ -196,8 +318,28 @@ mod tests {
     #[test]
     fn writing_zero_acknowledges_an_interrupt() {
         let mut bus = Bus::new();
-        bus.irq_status = 0b101;
+        bus.irq.status = 0b101;
         bus.write(I_STAT, Width::Word, !0b001).unwrap();
-        assert_eq!(bus.irq_status, 0b100);
+        assert_eq!(bus.irq.status, 0b100);
+    }
+
+    #[test]
+    fn dma_builds_an_ordering_table_and_raises_its_interrupt() {
+        let mut bus = Bus::new();
+        let dicr = IO_BASE + 0x0F4;
+        bus.write(IO_BASE + 0x0F0, Width::Word, 0x0800_0000)
+            .unwrap();
+        bus.write(dicr, Width::Word, 1 << 23 | 1 << 22).unwrap();
+        bus.write(IO_BASE + 0x0E0, Width::Word, 0x100C).unwrap();
+        bus.write(IO_BASE + 0x0E4, Width::Word, 4).unwrap();
+        bus.write(IO_BASE + 0x0E8, Width::Word, 0x1100_0002)
+            .unwrap();
+        let table: Vec<_> = (0..4).map(|n| bus.ram_word(0x1000 + 4 * n)).collect();
+        assert_eq!(table, [0x00FF_FFFF, 0x1000, 0x1004, 0x1008]);
+        assert_eq!(bus.irq.status, irq::DMA);
+        assert_eq!(bus.read(IO_BASE + 0x0E8, Width::Word), Ok(2));
+        // Writing 1 to the flag clears it.
+        bus.write(dicr, Width::Word, 1 << 30 | 1 << 23).unwrap();
+        assert_eq!(bus.read(dicr, Width::Word), Ok(1 << 23));
     }
 }

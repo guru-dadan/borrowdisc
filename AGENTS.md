@@ -6,7 +6,7 @@ Pengetahuan umum untuk siapa pun (manusia atau agen AI) yang mengerjakan repo in
 
 BorrowDisc: emulator PS1 dengan Rust, lisensi GPL-3.0. Fitur pembeda: kontrol tutup disc seperti konsol asli (buka, ganti disc, tutup) kapan saja saat berjalan.
 
-Status: Fase 1, interpreter CPU sudah mem-boot BIOS SCPH-1001 sampai output TTY, tetapi belum diuji dengan test ROM. Urutan kerja ada di [ROADMAP.md](ROADMAP.md).
+Status: Fase 2, BIOS SCPH-1001 sudah boot sampai logo di jendela, tetapi belum diuji dengan test ROM. Urutan kerja ada di [ROADMAP.md](ROADMAP.md).
 
 ## Struktur rencana
 
@@ -28,8 +28,6 @@ Status: Fase 1, interpreter CPU sudah mem-boot BIOS SCPH-1001 sampai output TTY,
 - Tambah dependency hanya jika lisensinya kompatibel dengan GPL-3.0.
 
 ## Perintah
-
-`borrowdisc-gui` baru ada mulai Fase 2.
 
 ```
 cargo build

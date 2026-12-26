@@ -39,11 +39,13 @@ Setiap fase selesai kalau **kriteria selesai**-nya terpenuhi, bukan berdasarkan 
 
 ## Fase 2: DMA, timer, interrupt, GPU dasar
 
-- [ ] Interrupt controller, DMA, timer
-- [ ] GPU software renderer: perintah GP0/GP1, VRAM 1 MB, segitiga, kotak, garis, tekstur, CLUT
-- [ ] Frontend `crates/gui`: tampilan video dan VBlank
+- [x] Interrupt controller, DMA, timer (transfer DMA masih instan; sinkronisasi HBlank timer 0 belum)
+- [x] GPU software renderer: perintah GP0/GP1, VRAM 1 MB, segitiga, kotak, garis, tekstur, CLUT
+- [x] Frontend `crates/gui`: tampilan video dan VBlank
 
 **Selesai kalau:** logo boot BIOS tampil benar, test GPU dasar cocok dengan gambar referensi.
+
+Status: logo boot SCPH-1001 sudah tampil. Perbandingan dengan gambar referensi ps1-tests belum dilakukan.
 
 ## Fase 3: GTE dan input
 

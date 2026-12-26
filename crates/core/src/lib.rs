@@ -6,8 +6,12 @@
 pub mod bus;
 pub mod cop0;
 pub mod cpu;
+pub mod dma;
 pub mod exe;
+pub mod gpu;
+pub mod irq;
 pub mod system;
+pub mod timers;
 
 /// R3000A clock rate in Hz (33.8688 MHz, 768 x 44100).
 pub const CPU_CLOCK_HZ: u32 = 768 * 44_100;
