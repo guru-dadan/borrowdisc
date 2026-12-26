@@ -1,0 +1,81 @@
+# AGENTS.md
+
+Pengetahuan umum untuk siapa pun (manusia atau agen AI) yang mengerjakan repo ini.
+
+## Proyek
+
+BorrowDisc: emulator PS1 dengan Rust, lisensi GPL-3.0. Fitur pembeda: kontrol tutup disc seperti konsol asli (buka, ganti disc, tutup) kapan saja saat berjalan.
+
+Status: Fase 0, baru kerangka workspace dan belum ada emulasi. Urutan kerja ada di [ROADMAP.md](ROADMAP.md).
+
+## Struktur rencana
+
+| Path | Isi |
+|---|---|
+| `crates/core` | Emulasi: CPU, bus, DMA, GPU, GTE, SPU, CD-ROM, MDEC, SIO, timer |
+| `crates/cli` | Runner headless untuk test dan debugging |
+| `crates/gui` | Jendela, audio, input, UI (usulan: egui + wgpu) |
+| `tests/` | Test integrasi dengan test ROM |
+
+## Aturan arsitektur
+
+- `core` tidak bergantung pada jendela, audio, jam sistem, atau thread. Semua I/O lewat trait atau buffer.
+- `core` deterministik: input dan disc yang sama menghasilkan hasil yang sama.
+- Waktu diukur dalam siklus CPU (33,8688 MHz) lewat satu scheduler.
+- Status tutup dan disc aktif adalah bagian dari state emulator, sehingga ikut masuk save state.
+- `unsafe` hanya jika perlu, disertai komentar alasan.
+- Tambah dependency hanya jika lisensinya kompatibel dengan GPL-3.0.
+
+## Perintah
+
+`borrowdisc-gui` baru ada mulai Fase 2.
+
+```
+cargo build
+cargo test --workspace
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo run --release -p borrowdisc-gui
+```
+
+Emulator hampir selalu perlu `--release` agar kecepatannya layak.
+
+## Ringkasan hardware
+
+| Komponen | Catatan |
+|---|---|
+| CPU | MIPS R3000A, 33,8688 MHz, ada branch delay slot dan load delay slot |
+| RAM | 2 MB utama, 1 KB scratchpad, BIOS 512 KB |
+| GPU | VRAM 1 MB (1024x512, 16-bit) |
+| GTE | COP2, matematika 3D fixed-point |
+| SPU | 24 voice, RAM suara 512 KB |
+| CD-ROM | Controller terpisah, komunikasi lewat perintah, respons, dan interrupt |
+
+## Tutup disc (fitur utama)
+
+Perilaku yang ditiru, **cocokkan dengan psx-spx dan test sebelum dianggap benar**:
+
+- Byte status CD-ROM punya bit ShellOpen (bit 4).
+- Bit itu tetap menyala setelah tutup ditutup, sampai game membaca status (`Getstat`).
+- Membuka tutup saat membaca memutus pembacaan dan memunculkan interrupt error (INT5).
+- Setelah ditutup, drive perlu waktu spin-up. Jangan dibuat instan, karena game bisa mendeteksi pergantian lewat urutan ini.
+
+## Referensi
+
+- [psx-spx](https://psx-spx.consoledev.net/): spesifikasi hardware. Halaman depannya menyatakan lisensi republikasinya tidak jelas, jadi tautkan saja, jangan salin isinya ke repo.
+- [ps1-tests](https://github.com/JaCzekanski/ps1-tests) (MIT): test CPU, GPU, GTE, DMA, SPU, MDEC, timer, dan `cdrom/disc-swap`.
+- [PCSX-Redux](https://github.com/pcsx-redux/pcsx-redux) (tertulis GPL-2.0): acuan fitur dan debugger. Jangan menyalin kode tanpa memeriksa lisensi di header file tersebut; GPL-2.0-only tidak bisa digabung dengan GPL-3.0.
+- [OpenBIOS](https://github.com/pcsx-redux/nugget): BIOS pengganti gratis, bisa dipakai untuk pengembangan. Periksa lisensinya sebelum didistribusikan.
+
+## BIOS dan game
+
+- Jangan pernah commit, lampirkan, atau bagikan BIOS asli, image disc, atau potongannya.
+- Test di CI hanya memakai file yang boleh didistribusikan.
+- Jalankan BIOS dan game dari path di luar repo.
+
+## Konvensi
+
+- Kode, komentar, dan pesan commit dalam bahasa Inggris.
+- Satu commit untuk satu perubahan logis.
+- Perbaikan akurasi disertai test yang menunjukkan perilakunya.
+- Perilaku hardware yang belum pasti diberi komentar `// UNVERIFIED:` beserta sumbernya.

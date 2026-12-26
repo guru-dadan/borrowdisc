@@ -1,0 +1,14 @@
+[package]
+name = "borrowdisc-cli"
+description = "Headless runner for testing and debugging"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+borrowdisc-core = { path = "../core" }
+
+[lints]
+workspace = true

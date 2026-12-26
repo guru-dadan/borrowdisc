@@ -1,0 +1,98 @@
+# Roadmap BorrowDisc
+
+Emulator PS1 dengan kontrol tutup disc penuh, ditulis dengan Rust.
+[PCSX-Redux](https://github.com/pcsx-redux/pcsx-redux) menjadi acuan fitur dan alat debugging, bukan basis kode.
+
+Setiap fase selesai kalau **kriteria selesai**-nya terpenuhi, bukan berdasarkan tanggal.
+
+## Prinsip urutan
+
+1. Akurasi dulu, kecepatan belakangan. Interpreter sebelum recompiler.
+2. Core bisa dites tanpa jendela (headless) sejak awal.
+3. Fitur khas (buka tutup, ganti disc) dirancang sejak fase CD-ROM, bukan ditempel di akhir.
+
+## Fase 0: Fondasi
+
+- [x] Cargo workspace: `crates/core`, `crates/cli`
+- [x] `.gitignore`: tambah `target/`, file BIOS, dan image disc
+- [ ] CI GitHub Actions: `fmt`, `clippy`, `test` (workflow sudah ditulis, belum pernah dijalankan)
+- [x] Isi `.github/dependabot.yml` (`cargo` dan `github-actions`)
+- [x] Ganti `SECURITY.md` yang masih berisi template
+
+**Selesai kalau:** `cargo test` lulus di CI.
+
+## Fase 1: CPU dan memori
+
+- [ ] Peta memori dan bus (RAM, scratchpad, BIOS ROM, register I/O)
+- [ ] Interpreter MIPS R3000A, termasuk branch delay slot dan load delay slot
+- [ ] COP0: exception dan interrupt
+- [ ] Loader PS-EXE
+- [ ] Output TTY BIOS ke terminal
+
+**Selesai kalau:** BIOS berjalan sampai mencetak teks ke TTY, dan test CPU lulus.
+
+## Fase 2: DMA, timer, interrupt, GPU dasar
+
+- [ ] Interrupt controller, DMA, timer
+- [ ] GPU software renderer: perintah GP0/GP1, VRAM 1 MB, segitiga, kotak, garis, tekstur, CLUT
+- [ ] Frontend `crates/gui`: tampilan video dan VBlank
+
+**Selesai kalau:** logo boot BIOS tampil benar, test GPU dasar cocok dengan gambar referensi.
+
+## Fase 3: GTE dan input
+
+- [ ] GTE (COP2) lengkap beserta flag
+- [ ] Controller digital lewat SIO, keyboard dan gamepad
+- [ ] Memory card (file di disk)
+
+**Selesai kalau:** `gte/test-all` lulus, dan demo 3D bisa dikendalikan.
+
+## Fase 4: CD-ROM dan tutup disc (fitur utama)
+
+- [ ] Parser BIN/CUE, multi-track
+- [ ] Controller CD-ROM: perintah, FIFO respons, interrupt, timing seek dan baca
+- [ ] State machine drive: `Tertutup+ada disc`, `Terbuka`, `Tertutup+kosong`, `Spin-up`
+- [ ] Aksi pengguna: **buka tutup**, **pilih disc**, **tutup**
+- [ ] Bit status ShellOpen dan respons error saat tutup terbuka, termasuk saat sedang membaca
+- [ ] Tombol dan hotkey di GUI, indikator status tutup
+
+**Selesai kalau:** test `cdrom/disc-swap` lulus, dan game multi-disc bisa diganti discnya di tengah permainan.
+
+## Fase 5: Audio dan video
+
+- [ ] SPU: 24 voice, ADPCM, ADSR, reverb
+- [ ] CD-DA dan XA audio
+- [ ] MDEC (FMV)
+- [ ] Sinkronisasi audio dan video
+
+**Selesai kalau:** game komersial (salinan milik sendiri) bisa dimainkan dari awal dengan suara dan FMV.
+
+## Fase 6: Kenyamanan pemain
+
+- [ ] Save state (termasuk status tutup dan disc aktif)
+- [ ] Analog dan DualShock dengan getar
+- [ ] Format disc tambahan (CHD, ISO, M3U untuk multi-disc)
+- [ ] Pengaturan, daftar game, fullscreen
+- [ ] Rilis pertama untuk Windows
+
+**Selesai kalau:** ada rilis yang bisa dipakai tanpa menyentuh terminal.
+
+## Fase 7: Alat debugging (terinspirasi PCSX-Redux)
+
+Debugger sederhana (disassembler, step, breakpoint) sebaiknya sudah dibuat sejak Fase 1 di CLI. Fase ini membawanya ke GUI.
+
+- [ ] Debugger CPU: breakpoint exec/read/write, register, call stack
+- [ ] Penampil memori, VRAM, dan register hardware
+- [ ] Log perintah GPU dan CD-ROM
+- [ ] GDB server
+- [ ] Scripting (Lua)
+
+## Fase 8: Performa dan lanjutan
+
+- [ ] Profiling, lalu recompiler (dynarec) x86-64 hanya jika memang dibutuhkan
+- [ ] Renderer hardware dan upscaling
+- [ ] Rewind, build Linux dan macOS, WebAssembly
+
+## Di luar cakupan untuk sekarang
+
+Link cable, netplay, PocketStation, hardware arcade, dan BIOS pengganti buatan sendiri.
