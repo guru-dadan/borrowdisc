@@ -35,7 +35,7 @@ Setiap fase selesai kalau **kriteria selesai**-nya terpenuhi, bukan berdasarkan 
 
 - [x] `Documents/BorrowDisc` dengan subfolder dan `settings.ini`
 - [x] CLI memakai BIOS dari folder `bios/`
-- [ ] Memory card, save state, screenshot, dan log ditulis ke subfoldernya (menyusul fiturnya)
+- [ ] Memory card, save state, screenshot, dan log ditulis ke subfoldernya (menyusul fiturnya; memory card sudah)
 
 ## Fase 2: DMA, timer, interrupt, GPU dasar
 
@@ -49,11 +49,14 @@ Status: logo boot SCPH-1001 sudah tampil. Perbandingan dengan gambar referensi p
 
 ## Fase 3: GTE dan input
 
-- [ ] GTE (COP2) lengkap beserta flag
-- [ ] Controller digital lewat SIO, keyboard dan gamepad
-- [ ] Memory card (file di disk)
+- [ ] GTE (COP2) lengkap beserta flag (semua perintah sudah ditulis; belum dicek dengan `gte/test-all`)
+- [x] Controller digital lewat SIO dengan keyboard
+- [ ] Gamepad (butuh crate tambahan; di Linux perlu `libudev`)
+- [x] Memory card (file di disk)
 
 **Selesai kalau:** `gte/test-all` lulus, dan demo 3D bisa dikendalikan.
+
+Status: dengan BIOS SCPH-1001, intro 3D dan menu tampil, tombol Cross membuka layar memory card, dan save buatan di kartu terbaca. Menulis ke kartu baru diuji dengan unit test.
 
 ## Fase 4: CD-ROM dan tutup disc (fitur utama)
 
@@ -66,7 +69,7 @@ Status: logo boot SCPH-1001 sudah tampil. Perbandingan dengan gambar referensi p
 
 **Selesai kalau:** test `cdrom/disc-swap` lulus, dan game multi-disc bisa diganti discnya di tengah permainan.
 
-Status: perilaku tutup diuji dengan unit test, dan BIOS SCPH-1001 bisa mem-boot disc uji buatan sendiri. Kriteria selesai belum terpenuhi: `cdrom/disc-swap` belum dijalankan, dan game membutuhkan GTE serta controller (Fase 3). Sampai GTE ada, intro BIOS untuk disc dilewati.
+Status: perilaku tutup diuji dengan unit test, dan BIOS SCPH-1001 bisa mem-boot disc uji buatan sendiri lewat intro. Kriteria selesai belum terpenuhi: `cdrom/disc-swap` belum dijalankan, dan belum dicoba dengan game.
 
 ## Fase 5: Audio dan video
 

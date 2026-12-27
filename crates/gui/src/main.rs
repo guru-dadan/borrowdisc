@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod deck;
+mod input;
 mod setup;
 mod theme;
 mod update;
@@ -23,6 +24,8 @@ use crate::deck::{Deck, Disc, Effect, Phase};
 
 /// UNVERIFIED for PAL: games are paced at the NTSC rate (psx-spx: 59.826 Hz).
 const FRAME_TIME: Duration = Duration::from_nanos(16_715_000);
+/// A game saves sector by sector: the card file is written once it pauses.
+const CARD_PAUSE: Duration = Duration::from_secs(1);
 
 /// What the user asked for.
 enum Action {
@@ -106,8 +109,9 @@ struct App {
     system: Option<System>,
     texture: Option<egui::TextureHandle>,
     next_frame: Instant,
+    /// When a memory card last changed without being written to disk.
+    unsaved_cards: [Option<Instant>; 2],
     /// Emulation stopped on something it cannot do yet.
-    halted: bool,
     error: Option<String>,
     /// The first-start question, until it is answered.
     setup: Option<setup::Setup>,
@@ -132,17 +136,56 @@ impl App {
             system: None,
             texture: None,
             next_frame: Instant::now(),
-            halted: false,
+            unsaved_cards: [None; 2],
             error: None,
         }
     }
 
     /// Turns the console off and forgets its picture and errors.
     fn power_off(&mut self) {
+        self.save_cards(Duration::ZERO);
         self.system = None;
         self.texture = None;
-        self.halted = false;
         self.error = None;
+    }
+
+    /// Plugs in the controller and the memory cards.
+    fn plug_in(&mut self, system: &mut System) {
+        system.bus.sio.set_pad(0, Some(0));
+        let Some(data) = &self.library.data else {
+            return;
+        };
+        for (slot, port) in system.bus.sio.cards.iter_mut().enumerate() {
+            match data.load_card(slot) {
+                Ok(card) => *port = Some(card),
+                Err(error) => self.error = Some(format!("Memory card {}: {error}", slot + 1)),
+            }
+        }
+    }
+
+    /// Writes the cards that have not changed for `pause`.
+    fn save_cards(&mut self, pause: Duration) {
+        let (Some(system), Some(data)) = (&mut self.system, &self.library.data) else {
+            return;
+        };
+        for (slot, unsaved) in self.unsaved_cards.iter_mut().enumerate() {
+            let Some(card) = &mut system.bus.sio.cards[slot] else {
+                continue;
+            };
+            if card.take_changes() {
+                *unsaved = Some(Instant::now());
+            }
+            if unsaved.is_some_and(|changed| changed.elapsed() >= pause) {
+                match data.save_card(slot, card) {
+                    Ok(()) => *unsaved = None,
+                    Err(error) => {
+                        // Try again after another pause.
+                        *unsaved = Some(Instant::now());
+                        self.error = Some(format!("Memory card {}: {error}", slot + 1));
+                    }
+                }
+            }
+        }
     }
 
     /// The image of the disc in the tray. A sample disc has none, so to the
@@ -168,12 +211,9 @@ impl App {
                 };
                 match result {
                     Ok(mut system) => {
+                        self.plug_in(&mut system);
                         match self.image() {
-                            Ok(image) => {
-                                // The intro would stop at the first GTE use.
-                                system.skip_intro = image.is_some();
-                                system.bus.cdrom.load(image);
-                            }
+                            Ok(image) => system.bus.cdrom.load(image),
                             Err(message) => self.error = Some(message),
                         }
                         self.system = Some(system);
@@ -228,6 +268,7 @@ impl App {
             Action::CheckUpdate => self.updater = update::Updater::check(true),
             Action::Update(version) => self.updater.download(version),
             Action::Rescan => {
+                self.save_cards(Duration::ZERO);
                 self.error = None;
                 self.library = Library::scan();
             }
@@ -243,20 +284,18 @@ impl App {
 
     /// The console keeps running while the lid is open.
     fn emulating(&self) -> bool {
-        self.system.is_some() && !self.halted
+        self.system.is_some()
     }
 
     fn emulate_frame(&mut self) {
         let Some(system) = &mut self.system else {
             return;
         };
-        if let Err(stop) = system.run_frame() {
-            self.halted = true;
-            self.error = Some(format!(
-                "Not supported yet: opcode {:#010x} at {:#010x}",
-                stop.opcode, stop.pc
-            ));
-        }
+        system.run_frame();
+        self.save_cards(CARD_PAUSE);
+        let Some(system) = &mut self.system else {
+            return;
+        };
         let text = system.take_tty();
         // Losing console output must not stop the emulator.
         let _ = std::io::stdout().write_all(&text);
@@ -489,6 +528,10 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn on_exit(&mut self) {
+        self.save_cards(Duration::ZERO);
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         if self.updater.poll() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -501,6 +544,9 @@ impl eframe::App for App {
         }
         let now = Instant::now();
         if now >= self.next_frame {
+            if let Some(system) = &mut self.system {
+                system.bus.sio.set_pad(0, Some(input::pressed(ctx)));
+            }
             self.emulate_frame();
             self.update_texture(ctx);
             // Do not try to catch up after a stall.
@@ -517,6 +563,15 @@ impl eframe::App for App {
                 ui.ctx().request_repaint();
             }
             return;
+        }
+        // The keyboard is the controller: no button may keep the focus, or
+        // Enter and the arrows would press it.
+        if self.emulating() {
+            ui.memory_mut(|memory| {
+                if let Some(focused) = memory.focused() {
+                    memory.surrender_focus(focused);
+                }
+            });
         }
         let mut actions = Vec::new();
         // L opens and closes the lid.

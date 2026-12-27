@@ -45,6 +45,23 @@ without that click. Linux needs `curl`.
 On Windows, close other BorrowDisc windows first. A file that an antivirus
 or another program is holding is waited for, for up to a minute.
 
+## Controls
+
+The keyboard is the controller in port 1.
+
+| Controller | Key |
+|---|---|
+| Directions | Arrow keys |
+| Cross, Circle | X, C |
+| Square, Triangle | Z, S |
+| L1, R1 | Q, E |
+| L2, R2 | 1, 3 |
+| Start, Select | Enter, Backspace |
+| Open or close the lid | L |
+
+Memory cards are `card1.mcr` and `card2.mcr` in the `memcards` folder. They
+are plain 128 KB images, as other emulators use.
+
 ## Games and BIOS
 
 BorrowDisc does not include or share any games or BIOS files.

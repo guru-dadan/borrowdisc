@@ -3,6 +3,7 @@
 //! Everything that belongs to the user (settings, BIOS images, saves) lives
 //! there, never next to the program or in the repository.
 
+mod cards;
 mod image;
 mod location;
 

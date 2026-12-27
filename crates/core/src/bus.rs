@@ -6,6 +6,7 @@ use crate::cdrom::Cdrom;
 use crate::dma::{self, Dma};
 use crate::gpu::Gpu;
 use crate::irq::{self, Irq};
+use crate::sio::Sio;
 use crate::timers::Timers;
 
 pub const RAM_SIZE: usize = 2 * 1024 * 1024;
@@ -16,7 +17,8 @@ const IO_SIZE: usize = 4 * 1024;
 const IO_BASE: u32 = 0x1F80_1000;
 const I_STAT: u32 = IO_BASE + 0x070;
 const I_MASK: u32 = IO_BASE + 0x074;
-const JOY_STAT: u32 = IO_BASE + 0x044;
+const SIO_START: u32 = IO_BASE + 0x040;
+const SIO_END: u32 = IO_BASE + 0x050;
 const DMA_START: u32 = IO_BASE + 0x080;
 const DMA_END: u32 = IO_BASE + 0x100;
 const TIMER_START: u32 = IO_BASE + 0x100;
@@ -54,6 +56,7 @@ pub struct Bus {
     pub irq: Irq,
     pub gpu: Gpu,
     pub cdrom: Cdrom,
+    pub sio: Sio,
     timers: Timers,
     dma: Dma,
 }
@@ -98,6 +101,7 @@ impl Bus {
             irq: Irq::default(),
             gpu: Gpu::default(),
             cdrom: Cdrom::default(),
+            sio: Sio::default(),
             timers: Timers::default(),
             dma: Dma::default(),
         }
@@ -121,6 +125,7 @@ impl Bus {
         let video = self.gpu.tick(cycles, &mut self.irq);
         self.timers.tick(cycles, video, &mut self.irq);
         self.cdrom.tick(cycles, &mut self.irq);
+        self.sio.tick(cycles, &mut self.irq);
     }
 
     /// Reads a naturally aligned value.
@@ -177,6 +182,16 @@ impl Bus {
         if (CDROM_START..CDROM_END).contains(&physical) {
             return self.read_cdrom(physical - CDROM_START, width);
         }
+        if (SIO_START..SIO_END).contains(&physical) {
+            // Status is one 32-bit register; the others are bytes and halves.
+            let offset = physical - SIO_START;
+            return match offset & !3 {
+                0x4 => self.sio.read(0x4) >> (8 * (offset & 3)),
+                0x8 if width == Width::Word => self.sio.read(0x8) | self.sio.read(0xA) << 16,
+                0xC if width == Width::Word => self.sio.read(0xE) << 16,
+                _ => self.sio.read(offset),
+            };
+        }
         let shift = 8 * (physical & 3);
         match physical & !3 {
             I_STAT => u32::from(self.irq.status) >> shift,
@@ -185,9 +200,8 @@ impl Bus {
             TIMER_START..TIMER_END => self.timers.read((physical & !3) - TIMER_START) >> shift,
             GP0 => self.gpu.read() >> shift,
             GP1 => self.gpu.status() >> shift,
-            // UNVERIFIED stubs until SIO (Phase 3) and SPU (Phase 5) exist:
-            // the port is always ready, and the SPU status follows control.
-            JOY_STAT => 0x0000_0005 >> shift,
+            // UNVERIFIED stub until the SPU (Phase 5) exists: the status follows
+            // control.
             _ if physical == SPU_STATUS => {
                 let offset = (SPU_CONTROL - IO_BASE) as usize;
                 read_le(&self.io, offset, Width::Half) & 0x3F
@@ -209,6 +223,14 @@ impl Bus {
         if (CDROM_START..CDROM_END).contains(&physical) {
             let port = physical - CDROM_START;
             self.cdrom.write(port, value as u8, &mut self.irq);
+            return;
+        }
+        if (SIO_START..SIO_END).contains(&physical) {
+            let offset = physical - SIO_START;
+            self.sio.write(offset, value as u16);
+            if offset == 0x8 && width == Width::Word {
+                self.sio.write(0xA, (value >> 16) as u16);
+            }
             return;
         }
         let shift = 8 * (physical & 3);

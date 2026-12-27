@@ -84,6 +84,7 @@ fn run(options: Options) -> Result<(), String> {
         None => System::without_bios(),
     };
     system.skip_intro = options.skip_intro;
+    system.bus.sio.set_pad(0, Some(0));
     if let Some(path) = &options.disc {
         system.bus.cdrom.load(Some(open_disc(path.as_ref())?));
     }
@@ -95,7 +96,6 @@ fn run(options: Options) -> Result<(), String> {
 
     let mut stdout = std::io::stdout();
     let steps = options.steps.unwrap_or(DEFAULT_STEPS);
-    let mut failure = None;
     for _ in 0..steps {
         // With a BIOS, wait for it to set up the kernel before loading.
         if (bios.is_none() || system.at_shell_entry())
@@ -105,13 +105,7 @@ fn run(options: Options) -> Result<(), String> {
                 .load_exe(&exe)
                 .map_err(|e| format!("cannot load PS-EXE: {e:?}"))?;
         }
-        if let Err(stop) = system.step() {
-            failure = Some(format!(
-                "not implemented: opcode {:#010x} at {:#010x}",
-                stop.opcode, stop.pc
-            ));
-            break;
-        }
+        system.step();
         let text = system.take_tty();
         if !text.is_empty() {
             stdout
@@ -125,11 +119,10 @@ fn run(options: Options) -> Result<(), String> {
         system.cpu.pc(),
         system.bus.gpu.frames()
     );
-    // Taken even after a failure, to show how far the picture got.
     if let Some(path) = &options.screenshot {
         save_ppm(path, &system.bus.gpu.frame()).map_err(|error| format!("{path}: {error}"))?;
     }
-    failure.map_or(Ok(()), Err)
+    Ok(())
 }
 
 fn save_ppm(path: &str, frame: &Frame) -> std::io::Result<()> {

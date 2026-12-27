@@ -39,7 +39,7 @@ fn machine(program: &[u32]) -> System {
 
 fn step(system: &mut System, count: usize) {
     for _ in 0..count {
-        system.step().unwrap();
+        system.step();
     }
 }
 
@@ -250,4 +250,25 @@ fn a_ps_exe_is_loaded_and_started() {
 
     assert_eq!(Exe::parse(&file[..0x802]).unwrap_err(), ExeError::Truncated);
     assert_eq!(Exe::parse(b"nope").unwrap_err(), ExeError::NotAnExe);
+}
+
+#[test]
+fn the_gte_is_reached_through_coprocessor_2() {
+    const COP2: u32 = 0x12;
+    const MTC: u32 = 4;
+    // Enable COP2 in SR, move t1 to LZCS and read the count back.
+    let program = [
+        i(0x0F, T2, 0, 0x4000),
+        i(0x10, T2, MTC, 0) | 12 << 11,
+        i(0x09, T1, 0, 1),
+        i(COP2, T1, MTC, 0) | 30 << 11,
+        i(COP2, V0, 0, 0) | 31 << 11,
+        NOP,
+        // SWC2 LZCR to DATA.
+        i(0x3A, 31, T0, 0),
+    ];
+    let system = run(&program);
+    assert_eq!(reg(&system, V0), 31);
+    let mut system = system;
+    assert_eq!(system.bus.read(DATA, Width::Word), Ok(31));
 }

@@ -11,7 +11,9 @@ pub mod disc;
 pub mod dma;
 pub mod exe;
 pub mod gpu;
+pub mod gte;
 pub mod irq;
+pub mod sio;
 pub mod system;
 pub mod timers;
 

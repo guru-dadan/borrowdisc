@@ -6,13 +6,7 @@
 
 use crate::bus::{Bus, Width};
 use crate::cop0::{Cop0, Exception, Location};
-
-/// The instruction needs hardware that is not emulated yet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Unimplemented {
-    pub pc: u32,
-    pub opcode: u32,
-}
+use crate::gte::Gte;
 
 #[derive(Clone, Copy)]
 struct Instruction(u32);
@@ -57,17 +51,6 @@ impl From<Exception> for Fault {
     }
 }
 
-enum Stop {
-    Fault(Fault),
-    Unimplemented,
-}
-
-impl<T: Into<Fault>> From<T> for Stop {
-    fn from(fault: T) -> Self {
-        Self::Fault(fault.into())
-    }
-}
-
 pub struct Cpu {
     regs: [u32; 32],
     pub hi: u32,
@@ -76,6 +59,7 @@ pub struct Cpu {
     pc: u32,
     next_pc: u32,
     pub cop0: Cop0,
+    pub gte: Gte,
     /// Load still in its delay slot: (register, value).
     load: Option<(usize, u32)>,
     /// Register write and new load made by the current instruction.
@@ -104,6 +88,7 @@ impl Cpu {
             pc: Self::RESET_VECTOR,
             next_pc: Self::RESET_VECTOR + 4,
             cop0: Cop0::new(),
+            gte: Gte::default(),
             load: None,
             write: None,
             new_load: None,
@@ -136,7 +121,7 @@ impl Cpu {
     }
 
     /// Executes one instruction, or takes a pending interrupt.
-    pub fn step(&mut self, bus: &mut Bus) -> Result<(), Unimplemented> {
+    pub fn step(&mut self, bus: &mut Bus) {
         self.current = Location {
             pc: self.pc,
             in_delay_slot: self.branching,
@@ -147,10 +132,10 @@ impl Cpu {
         self.taken = false;
         let pending = self.load.take();
 
-        if self.cop0.interrupt_ready(bus.irq_pending()) {
+        if self.cop0.interrupt_ready(bus.irq_pending()) && !self.next_is_gte_command(bus) {
             self.finish(pending);
             self.raise(Fault::from(Exception::Interrupt));
-            return Ok(());
+            return;
         }
 
         let opcode = match self.fetch(bus) {
@@ -158,7 +143,7 @@ impl Cpu {
             Err(fault) => {
                 self.finish(pending);
                 self.raise(fault);
-                return Ok(());
+                return;
             }
         };
         self.pc = self.next_pc;
@@ -166,17 +151,19 @@ impl Cpu {
 
         let result = self.execute(bus, Instruction(opcode), pending);
         self.finish(pending);
-        match result {
-            Ok(()) => Ok(()),
-            Err(Stop::Fault(fault)) => {
-                self.raise(fault);
-                Ok(())
-            }
-            Err(Stop::Unimplemented) => Err(Unimplemented {
-                pc: self.current.pc,
-                opcode,
-            }),
+        if let Err(fault) = result {
+            self.raise(fault);
         }
+    }
+
+    /// The hardware runs a GTE command even when an interrupt arrives on it,
+    /// and the BIOS handler then skips it. Letting the command finish first and
+    /// taking the interrupt afterwards has the same effect.
+    fn next_is_gte_command(&self, bus: &mut Bus) -> bool {
+        self.pc.is_multiple_of(4)
+            && bus
+                .read(self.pc, Width::Word)
+                .is_ok_and(|opcode| opcode & 0xFE00_0000 == 0x4A00_0000)
     }
 
     /// Completes the delayed load from the previous instruction, then applies
@@ -264,7 +251,7 @@ impl Cpu {
         bus: &mut Bus,
         i: Instruction,
         pending: Option<(usize, u32)>,
-    ) -> Result<(), Stop> {
+    ) -> Result<(), Fault> {
         let s = self.regs[i.rs()];
         let t = self.regs[i.rt()];
         // At this point `pc` already points at the delay slot.
@@ -364,10 +351,14 @@ impl Cpu {
             0x30..=0x33 | 0x38..=0x3B => {
                 let number = i.op() & 3;
                 if number == 0 || !self.cop0.usable(number) {
-                    return Err(Fault(Exception::CoprocessorUnusable, number).into());
+                    return Err(Fault(Exception::CoprocessorUnusable, number));
                 }
-                if number == 2 {
-                    return Err(Stop::Unimplemented);
+                if i.op() == 0x32 {
+                    let value = self.load_memory(bus, address, Width::Word)?;
+                    self.gte.write_data(i.rt(), value);
+                } else if i.op() == 0x3A {
+                    let value = self.gte.read_data(i.rt());
+                    self.store_memory(bus, address, Width::Word, value)?;
                 }
             }
             _ => return Err(Exception::Reserved.into()),
@@ -375,7 +366,7 @@ impl Cpu {
         Ok(())
     }
 
-    fn special(&mut self, i: Instruction, s: u32, t: u32) -> Result<(), Stop> {
+    fn special(&mut self, i: Instruction, s: u32, t: u32) -> Result<(), Fault> {
         let value = match i.funct() {
             0x00 => t << i.shift(),
             0x02 => t >> i.shift(),
@@ -455,10 +446,10 @@ impl Cpu {
         self.lo = lo;
     }
 
-    fn coprocessor(&mut self, bus: &mut Bus, i: Instruction, t: u32) -> Result<(), Stop> {
+    fn coprocessor(&mut self, bus: &mut Bus, i: Instruction, t: u32) -> Result<(), Fault> {
         let number = i.op() & 3;
         if !self.cop0.usable(number) {
-            return Err(Fault(Exception::CoprocessorUnusable, number).into());
+            return Err(Fault(Exception::CoprocessorUnusable, number));
         }
         match number {
             0 => match i.rs() {
@@ -473,8 +464,14 @@ impl Cpu {
                 0x10.. if i.funct() == 0x10 => self.cop0.return_from_exception(),
                 _ => return Err(Exception::Reserved.into()),
             },
-            // The GTE arrives in Phase 3.
-            2 => return Err(Stop::Unimplemented),
+            2 => match i.rs() {
+                0x00 => self.new_load = Some((i.rt(), self.gte.read_data(i.rd()))),
+                0x02 => self.new_load = Some((i.rt(), self.gte.read_control(i.rd()))),
+                0x04 => self.gte.write_data(i.rd(), t),
+                0x06 => self.gte.write_control(i.rd(), t),
+                0x10.. => self.gte.execute(i.0 & 0x01FF_FFFF),
+                _ => return Err(Exception::Reserved.into()),
+            },
             // UNVERIFIED: COP1 and COP3 do not exist; do nothing when enabled.
             _ => {}
         }

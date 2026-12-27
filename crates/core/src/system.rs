@@ -1,7 +1,7 @@
 //! The whole machine: CPU, bus and the hooks around them.
 
 use crate::bus::{Bus, Width};
-use crate::cpu::{Cpu, Unimplemented};
+use crate::cpu::Cpu;
 use crate::exe::Exe;
 
 /// UNVERIFIED (common emulator convention): the BIOS jumps here to start its
@@ -29,7 +29,7 @@ pub struct System {
     pub cpu: Cpu,
     pub bus: Bus,
     /// Return from the BIOS shell at once, so that the kernel boots the disc
-    /// without the intro. The intro needs the GTE.
+    /// without the intro.
     pub skip_intro: bool,
     /// Text printed through the BIOS `putchar` and `puts` calls.
     tty: Vec<u8>,
@@ -98,23 +98,21 @@ impl System {
     }
 
     /// Executes one instruction.
-    pub fn step(&mut self) -> Result<(), Unimplemented> {
+    pub fn step(&mut self) {
         if self.skip_intro && self.at_shell_entry() {
             self.cpu.jump_to(self.cpu.reg(31));
         }
         self.watch_tty();
-        self.cpu.step(&mut self.bus)?;
+        self.cpu.step(&mut self.bus);
         self.bus.tick(CYCLES_PER_INSTRUCTION);
-        Ok(())
     }
 
     /// Runs until the next VBlank.
-    pub fn run_frame(&mut self) -> Result<(), Unimplemented> {
+    pub fn run_frame(&mut self) {
         let frame = self.bus.gpu.frames();
         while self.bus.gpu.frames() == frame {
-            self.step()?;
+            self.step();
         }
-        Ok(())
     }
 
     /// Returns and clears the text printed so far.
