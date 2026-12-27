@@ -8,6 +8,7 @@ pub const CDROM: u16 = 1 << 2;
 pub const DMA: u16 = 1 << 3;
 pub const TIMER0: u16 = 1 << 4;
 pub const SIO0: u16 = 1 << 7;
+pub const SPU: u16 = 1 << 9;
 const ALL: u16 = 0x07FF;
 
 #[derive(Default)]

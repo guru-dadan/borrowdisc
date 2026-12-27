@@ -13,7 +13,7 @@ such as cheat discs.
 | System | Minimum | Notes |
 |---|---|---|
 | Windows | Windows 10, 64-bit | Updating from the app needs version 1803 or newer. Windows 7 and 8 are not supported. |
-| Linux | 64-bit (x86_64) with glibc 2.35, such as Ubuntu 22.04 | Needs a desktop session and fontconfig. Updating needs `curl`. |
+| Linux | 64-bit (x86_64) with glibc 2.35, such as Ubuntu 22.04 | Needs a desktop session, fontconfig and ALSA. Updating needs `curl`. |
 | macOS | macOS 11 (Apple Silicon) | |
 | macOS (Intel) | macOS 10.12 | |
 

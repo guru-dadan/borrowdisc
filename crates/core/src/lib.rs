@@ -14,6 +14,7 @@ pub mod gpu;
 pub mod gte;
 pub mod irq;
 pub mod sio;
+pub mod spu;
 pub mod system;
 pub mod timers;
 

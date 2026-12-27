@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 borrowdisc-core = { path = "../core" }
 borrowdisc-data = { path = "../data" }
+cpal = "0.18.2"
 eframe = "0.38.1"
 rfd = "0.18.0"
 

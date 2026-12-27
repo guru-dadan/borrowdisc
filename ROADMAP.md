@@ -73,12 +73,14 @@ Status: perilaku tutup diuji dengan unit test, dan BIOS SCPH-1001 bisa mem-boot 
 
 ## Fase 5: Audio dan video
 
-- [ ] SPU: 24 voice, ADPCM, ADSR, reverb
+- [ ] SPU: 24 voice, ADPCM, ADSR, reverb (sudah ditulis di `core` dan diputar di GUI; belum dibandingkan dengan konsol asli)
 - [ ] CD-DA dan XA audio
 - [ ] MDEC (FMV)
 - [ ] Sinkronisasi audio dan video
 
 **Selesai kalau:** game komersial (salinan milik sendiri) bisa dimainkan dari awal dengan suara dan FMV.
+
+Status: intro BIOS SCPH-1001 menghasilkan suara (direkam lewat CLI `--audio`). `spu/memory-transfer` lulus kecuali dua test timing, karena transfer DMA masih instan.
 
 ## Fase 6: Kenyamanan pemain
 

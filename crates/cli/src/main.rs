@@ -7,10 +7,11 @@ use std::process::ExitCode;
 
 use borrowdisc_core::exe::Exe;
 use borrowdisc_core::gpu::Frame;
+use borrowdisc_core::spu::SAMPLE_RATE;
 use borrowdisc_core::system::System;
 use borrowdisc_data::{BiosChoice, DataDir, open_disc};
 
-const USAGE: &str = "usage: borrowdisc-cli [--bios FILE | --no-bios] [--exe FILE] [--disc FILE.cue] [--skip-intro] [--steps COUNT] [--screenshot FILE.ppm]";
+const USAGE: &str = "usage: borrowdisc-cli [--bios FILE | --no-bios] [--exe FILE] [--disc FILE.cue] [--skip-intro] [--steps COUNT] [--screenshot FILE.ppm] [--audio FILE.wav]";
 const DEFAULT_STEPS: u64 = 200_000_000;
 
 #[derive(Default)]
@@ -22,6 +23,7 @@ struct Options {
     disc: Option<String>,
     steps: Option<u64>,
     screenshot: Option<String>,
+    audio: Option<String>,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
@@ -41,6 +43,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--exe" => options.exe = Some(value),
             "--disc" => options.disc = Some(value),
             "--screenshot" => options.screenshot = Some(value),
+            "--audio" => options.audio = Some(value),
             "--steps" => options.steps = Some(value.parse().map_err(|_| USAGE)?),
             _ => return Err(USAGE.into()),
         }
@@ -96,6 +99,7 @@ fn run(options: Options) -> Result<(), String> {
 
     let mut stdout = std::io::stdout();
     let steps = options.steps.unwrap_or(DEFAULT_STEPS);
+    let mut audio = Vec::new();
     for _ in 0..steps {
         // With a BIOS, wait for it to set up the kernel before loading.
         if (bios.is_none() || system.at_shell_entry())
@@ -106,6 +110,9 @@ fn run(options: Options) -> Result<(), String> {
                 .map_err(|e| format!("cannot load PS-EXE: {e:?}"))?;
         }
         system.step();
+        if options.audio.is_some() {
+            audio.append(&mut system.bus.spu.take_samples());
+        }
         let text = system.take_tty();
         if !text.is_empty() {
             stdout
@@ -122,7 +129,25 @@ fn run(options: Options) -> Result<(), String> {
     if let Some(path) = &options.screenshot {
         save_ppm(path, &system.bus.gpu.frame()).map_err(|error| format!("{path}: {error}"))?;
     }
+    if let Some(path) = &options.audio {
+        save_wav(path, &audio).map_err(|error| format!("{path}: {error}"))?;
+    }
     Ok(())
+}
+
+/// Writes 16-bit stereo samples at the SPU's rate.
+fn save_wav(path: &str, samples: &[i16]) -> std::io::Result<()> {
+    let size = 2 * samples.len() as u32;
+    let mut file = b"RIFF".to_vec();
+    file.extend_from_slice(&(36 + size).to_le_bytes());
+    file.extend_from_slice(b"WAVEfmt ");
+    for value in [16, 0x0002_0001, SAMPLE_RATE, 4 * SAMPLE_RATE, 0x0010_0004] {
+        file.extend_from_slice(&value.to_le_bytes());
+    }
+    file.extend_from_slice(b"data");
+    file.extend_from_slice(&size.to_le_bytes());
+    file.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
+    std::fs::write(path, file)
 }
 
 fn save_ppm(path: &str, frame: &Frame) -> std::io::Result<()> {

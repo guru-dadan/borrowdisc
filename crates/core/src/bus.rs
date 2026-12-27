@@ -7,6 +7,7 @@ use crate::dma::{self, Dma};
 use crate::gpu::Gpu;
 use crate::irq::{self, Irq};
 use crate::sio::Sio;
+use crate::spu::Spu;
 use crate::timers::Timers;
 
 pub const RAM_SIZE: usize = 2 * 1024 * 1024;
@@ -27,8 +28,8 @@ const GP0: u32 = IO_BASE + 0x810;
 const GP1: u32 = IO_BASE + 0x814;
 const CDROM_START: u32 = IO_BASE + 0x800;
 const CDROM_END: u32 = IO_BASE + 0x804;
-const SPU_CONTROL: u32 = IO_BASE + 0xDAA;
-const SPU_STATUS: u32 = IO_BASE + 0xDAE;
+const SPU_START: u32 = IO_BASE + 0xC00;
+const SPU_END: u32 = IO_BASE + 0x1000;
 /// Longest linked list followed, so that a looping list cannot hang.
 const LIST_LIMIT: u32 = 0x10_0000;
 const CACHE_CONTROL: u32 = 0xFFFE_0130;
@@ -57,6 +58,7 @@ pub struct Bus {
     pub gpu: Gpu,
     pub cdrom: Cdrom,
     pub sio: Sio,
+    pub spu: Spu,
     timers: Timers,
     dma: Dma,
 }
@@ -102,6 +104,7 @@ impl Bus {
             gpu: Gpu::default(),
             cdrom: Cdrom::default(),
             sio: Sio::default(),
+            spu: Spu::default(),
             timers: Timers::default(),
             dma: Dma::default(),
         }
@@ -126,6 +129,7 @@ impl Bus {
         self.timers.tick(cycles, video, &mut self.irq);
         self.cdrom.tick(cycles, &mut self.irq);
         self.sio.tick(cycles, &mut self.irq);
+        self.spu.tick(cycles, &mut self.irq);
     }
 
     /// Reads a naturally aligned value.
@@ -192,6 +196,14 @@ impl Bus {
                 _ => self.sio.read(offset),
             };
         }
+        if (SPU_START..SPU_END).contains(&physical) {
+            let offset = physical - SPU_START;
+            let low = u32::from(self.spu.read(offset)) >> (8 * (offset & 1));
+            return match width {
+                Width::Word => low | u32::from(self.spu.read(offset + 2)) << 16,
+                _ => low,
+            };
+        }
         let shift = 8 * (physical & 3);
         match physical & !3 {
             I_STAT => u32::from(self.irq.status) >> shift,
@@ -200,12 +212,6 @@ impl Bus {
             TIMER_START..TIMER_END => self.timers.read((physical & !3) - TIMER_START) >> shift,
             GP0 => self.gpu.read() >> shift,
             GP1 => self.gpu.status() >> shift,
-            // UNVERIFIED stub until the SPU (Phase 5) exists: the status follows
-            // control.
-            _ if physical == SPU_STATUS => {
-                let offset = (SPU_CONTROL - IO_BASE) as usize;
-                read_le(&self.io, offset, Width::Half) & 0x3F
-            }
             _ => read_le(&self.io, (physical - IO_BASE) as usize, width),
         }
     }
@@ -230,6 +236,19 @@ impl Bus {
             self.sio.write(offset, value as u16);
             if offset == 0x8 && width == Width::Word {
                 self.sio.write(0xA, (value >> 16) as u16);
+            }
+            return;
+        }
+        if (SPU_START..SPU_END).contains(&physical) {
+            // The bus is 16 bits wide: a byte written to an odd address is
+            // lost, one written to an even address counts as a halfword.
+            let offset = physical - SPU_START;
+            if offset & 1 == 0 {
+                self.spu.write(offset, value as u16, &mut self.irq);
+                if width == Width::Word {
+                    self.spu
+                        .write(offset + 2, (value >> 16) as u16, &mut self.irq);
+                }
             }
             return;
         }
@@ -260,6 +279,7 @@ impl Bus {
             match n {
                 dma::GPU => self.dma_gpu(),
                 dma::CDROM => self.dma_cdrom(),
+                dma::SPU => self.dma_spu(),
                 dma::OTC => self.dma_ordering_table(),
                 // The other devices are not emulated: the data is dropped.
                 _ => {}
@@ -320,6 +340,24 @@ impl Bus {
             let word = std::array::from_fn(|_| self.cdrom.read_data());
             self.set_ram_word(address, u32::from_le_bytes(word));
             address = address.wrapping_add(channel.step());
+        }
+    }
+
+    fn dma_spu(&mut self) {
+        let channel = self.dma.channels[dma::SPU];
+        let mut address = channel.madr;
+        for _ in 0..channel.words() {
+            if channel.from_ram() {
+                let word = self.ram_word(address);
+                self.spu.dma_write(word, &mut self.irq);
+            } else {
+                let word = self.spu.dma_read(&mut self.irq);
+                self.set_ram_word(address, word);
+            }
+            address = address.wrapping_add(channel.step());
+        }
+        if channel.sync_mode() != 0 {
+            self.dma.channels[dma::SPU].madr = address & 0x00FF_FFFF;
         }
     }
 

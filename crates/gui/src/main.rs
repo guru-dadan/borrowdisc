@@ -3,6 +3,7 @@
 // Release builds are started from a shortcut: no console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod audio;
 mod deck;
 mod input;
 mod setup;
@@ -20,6 +21,7 @@ use borrowdisc_core::system::System;
 use borrowdisc_data::{BiosChoice, DataDir, open_disc};
 use eframe::egui;
 
+use crate::audio::Audio;
 use crate::deck::{Deck, Disc, Effect, Phase};
 
 /// UNVERIFIED for PAL: games are paced at the NTSC rate (psx-spx: 59.826 Hz).
@@ -108,6 +110,9 @@ struct App {
     /// `None` while the console is off.
     system: Option<System>,
     texture: Option<egui::TextureHandle>,
+    /// Open while the console is on, so a new output device is picked up at
+    /// the next start.
+    audio: Option<Audio>,
     next_frame: Instant,
     /// When a memory card last changed without being written to disk.
     unsaved_cards: [Option<Instant>; 2],
@@ -135,6 +140,7 @@ impl App {
             codes: [true, false, true, false],
             system: None,
             texture: None,
+            audio: None,
             next_frame: Instant::now(),
             unsaved_cards: [None; 2],
             error: None,
@@ -146,6 +152,7 @@ impl App {
         self.save_cards(Duration::ZERO);
         self.system = None;
         self.texture = None;
+        self.audio = None;
         self.error = None;
     }
 
@@ -218,6 +225,11 @@ impl App {
                         }
                         self.system = Some(system);
                         self.next_frame = Instant::now();
+                        // The console also runs without sound.
+                        match Audio::open() {
+                            Ok(audio) => self.audio = Some(audio),
+                            Err(message) => self.error = Some(format!("No sound: {message}")),
+                        }
                     }
                     Err(message) => self.error = Some(message),
                 }
@@ -292,6 +304,10 @@ impl App {
             return;
         };
         system.run_frame();
+        let samples = system.bus.spu.take_samples();
+        if let Some(audio) = &self.audio {
+            audio.push(&samples);
+        }
         self.save_cards(CARD_PAUSE);
         let Some(system) = &mut self.system else {
             return;

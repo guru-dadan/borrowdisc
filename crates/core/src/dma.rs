@@ -4,6 +4,7 @@
 
 pub const GPU: usize = 2;
 pub const CDROM: usize = 3;
+pub const SPU: usize = 4;
 pub const OTC: usize = 6;
 
 const CHCR_START: u32 = 1 << 24;
