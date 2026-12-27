@@ -468,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "borrowdisc-cli"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "borrowdisc-core",
  "borrowdisc-data",
@@ -476,11 +476,11 @@ dependencies = [
 
 [[package]]
 name = "borrowdisc-core"
-version = "0.0.3"
+version = "0.0.4"
 
 [[package]]
 name = "borrowdisc-data"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "borrowdisc-core",
  "dirs",
@@ -488,7 +488,7 @@ dependencies = [
 
 [[package]]
 name = "borrowdisc-gui"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "borrowdisc-core",
  "borrowdisc-data",
