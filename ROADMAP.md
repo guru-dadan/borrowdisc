@@ -49,7 +49,7 @@ Status: logo boot SCPH-1001 sudah tampil. Perbandingan dengan gambar referensi p
 
 ## Fase 3: GTE dan input
 
-- [ ] GTE (COP2) lengkap beserta flag (semua perintah sudah ditulis; belum dicek dengan `gte/test-all`)
+- [x] GTE (COP2) lengkap beserta flag (`gte/test-all` lulus 1150/1150)
 - [x] Controller digital lewat SIO dengan keyboard
 - [ ] Gamepad (butuh crate tambahan; di Linux perlu `libudev`)
 - [x] Memory card (file di disk)

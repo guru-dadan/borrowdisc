@@ -6,7 +6,7 @@ Pengetahuan umum untuk siapa pun (manusia atau agen AI) yang mengerjakan repo in
 
 BorrowDisc: emulator PS1 dengan Rust, lisensi GPL-3.0. Fitur pembeda: kontrol tutup disc seperti konsol asli (buka, ganti disc, tutup) kapan saja saat berjalan.
 
-Status: GTE, controller digital (keyboard), memory card, CD-ROM, dan tutup disc sudah ada. BIOS SCPH-1001 menampilkan intro, menu, dan layar memory card. Belum ada suara, belum ada gamepad, dan belum diuji dengan test ROM maupun game asli. Urutan kerja ada di [ROADMAP.md](ROADMAP.md).
+Status: GTE, controller digital (keyboard), memory card, CD-ROM, dan tutup disc sudah ada. BIOS SCPH-1001 menampilkan intro, menu, dan layar memory card. Belum ada suara, belum ada gamepad, dan GTE lulus `gte/test-all`, tetapi test ROM lain dan game asli belum diuji. Urutan kerja ada di [ROADMAP.md](ROADMAP.md).
 
 ## Struktur rencana
 
