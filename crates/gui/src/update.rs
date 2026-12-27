@@ -286,7 +286,7 @@ fn update_deb(version: &str) -> Result<PathBuf, String> {
 
 /// Puts the new application folder where the running one is.
 fn update_mac_app(version: &str, app: &Path) -> Result<PathBuf, String> {
-    let name = format!("BorrowDisc-{version}-macos.app.tar.gz");
+    let name = format!("BorrowDisc-Update-{version}-macos.tar.gz");
     let parent = app.parent().ok_or("cannot find the program folder")?;
     let staging = parent.join(format!(".update-{}", std::process::id()));
     new_folder(&staging)?;

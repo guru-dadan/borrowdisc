@@ -2,7 +2,7 @@
 # Usage: macos.sh VERSION
 #
 # Builds one application for Apple Silicon and Intel, and puts it in dist/ as a
-# .dmg for people and an archive for the updater.
+# .dmg to install from and an archive to update with.
 set -euo pipefail
 
 version="$1"
@@ -19,7 +19,7 @@ cp LICENSE "$app/Contents/Resources/LICENSE"
 # Ad-hoc signature only: without any, macOS reports the download as damaged.
 codesign --force --sign - "$app"
 
-tar -C "$work" -czf "dist/BorrowDisc-$version-macos.app.tar.gz" BorrowDisc.app
+tar -C "$work" -czf "dist/BorrowDisc-Update-$version-macos.tar.gz" BorrowDisc.app
 # The link lets people drag the application into Applications.
 ln -s /Applications "$work/Applications"
 hdiutil create -volname BorrowDisc -srcfolder "$work" -ov -format UDZO "dist/BorrowDisc-$version-macos.dmg"

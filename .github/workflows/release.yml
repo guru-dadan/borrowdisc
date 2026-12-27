@@ -6,15 +6,15 @@ on:
   workflow_dispatch:
     inputs:
       windows:
-        description: Windows (installer and update ZIP)
+        description: Windows (installer and update)
         type: boolean
         default: true
       linux:
-        description: Linux x86_64, Ubuntu 22.04 or newer (AppImage and deb)
+        description: Linux x86_64, Ubuntu 22.04 or newer (installer and update: deb, AppImage)
         type: boolean
         default: false
       macos:
-        description: macOS Apple Silicon and Intel (dmg)
+        description: macOS Apple Silicon and Intel (installer and update)
         type: boolean
         default: false
 
@@ -169,6 +169,8 @@ jobs:
       VERSION: ${{ needs.check-version.outputs.version }}
       PREVIOUS: ${{ needs.check-version.outputs.previous }}
       WINDOWS: ${{ inputs.windows }}
+      LINUX: ${{ inputs.linux }}
+      MACOS: ${{ inputs.macos }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -193,6 +195,12 @@ jobs:
           else
             # The Windows app offers whatever is "latest" as an update.
             latest=(--latest=false)
+          fi
+          if [[ "$LINUX" == true ]]; then
+            notes+=$'\n\n'"Linux, install or update: borrowdisc_${VERSION}_amd64.deb (Ubuntu, Debian) or BorrowDisc-$VERSION-x86_64.AppImage (others)."
+          fi
+          if [[ "$MACOS" == true ]]; then
+            notes+=$'\n\n'"macOS, install: BorrowDisc-$VERSION-macos.dmg. Update: the Update button uses BorrowDisc-Update-$VERSION-macos.tar.gz."
           fi
           if [[ "$PREVIOUS" == 0.0.1 ]]; then
             notes+=$'\n\n'"Linux and macOS 0.0.1 cannot update itself to this version: download it once by hand."
