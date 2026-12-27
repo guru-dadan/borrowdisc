@@ -23,7 +23,8 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
 OutputBaseFilename=BorrowDisc-Setup-{#AppVersion}
-UninstallDisplayIcon={app}\borrowdisc-gui.exe
+SetupIconFile=..\assets\icon.ico
+UninstallDisplayIcon={app}\borrowdisc.exe
 CloseApplications=yes
 Compression=lzma2
 SolidCompression=yes
@@ -32,17 +33,21 @@ WizardStyle=modern
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
+; The program names used by 0.0.1.
+[InstallDelete]
+Type: files; Name: "{app}\borrowdisc-gui.exe"
+Type: files; Name: "{app}\borrowdisc-cli.exe"
+
 ; Uninstalling removes only these files. Documents\BorrowDisc (BIOS, saves and
 ; settings) is never touched.
 [Files]
-Source: "..\target\release\borrowdisc-gui.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\target\release\borrowdisc-cli.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\target\release\borrowdisc.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\BorrowDisc"; Filename: "{app}\borrowdisc-gui.exe"
-Name: "{autodesktop}\BorrowDisc"; Filename: "{app}\borrowdisc-gui.exe"; Tasks: desktopicon
+Name: "{autoprograms}\BorrowDisc"; Filename: "{app}\borrowdisc.exe"
+Name: "{autodesktop}\BorrowDisc"; Filename: "{app}\borrowdisc.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\borrowdisc-gui.exe"; Description: "{cm:LaunchProgram,BorrowDisc}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\borrowdisc.exe"; Description: "{cm:LaunchProgram,BorrowDisc}"; Flags: nowait postinstall skipifsilent

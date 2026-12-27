@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=BorrowDisc
+Comment=A PS1 emulator with full lid control
+Exec=borrowdisc
+Icon=borrowdisc
+Terminal=false
+Categories=Game;Emulator;
+StartupWMClass=borrowdisc

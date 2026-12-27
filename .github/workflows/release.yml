@@ -10,11 +10,11 @@ on:
         type: boolean
         default: true
       linux:
-        description: Linux x86_64, Ubuntu 22.04 or newer (archive, untested)
+        description: Linux x86_64, Ubuntu 22.04 or newer (AppImage and deb)
         type: boolean
         default: false
       macos:
-        description: macOS Apple Silicon and Intel (archives, untested)
+        description: macOS Apple Silicon and Intel (dmg)
         type: boolean
         default: false
 
@@ -71,7 +71,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - run: rustup default stable
       - run: cargo test --workspace --locked
-      - run: cargo build --workspace --release --locked
+      - run: cargo build --release --locked -p borrowdisc-gui
       - name: Build the installer
         shell: pwsh
         run: |
@@ -92,14 +92,13 @@ jobs:
         if: env.PREVIOUS != ''
         shell: pwsh
         run: |
-          Compress-Archive -DestinationPath "dist/BorrowDisc-Update-$env:VERSION.zip" -Path target/release/borrowdisc-gui.exe, target/release/borrowdisc-cli.exe, LICENSE, README.md
+          Compress-Archive -DestinationPath "dist/BorrowDisc-Update-$env:VERSION.zip" -Path target/release/borrowdisc.exe, LICENSE, README.md
       - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: dist/*
           retention-days: 1
 
-  # Plain archives of the two programs: no installer for these yet.
   linux:
     needs: check-version
     if: ${{ inputs.linux }}
@@ -113,23 +112,26 @@ jobs:
       - name: Install the build tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends build-essential ca-certificates curl pkg-config libfontconfig1-dev
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl file pkg-config libfontconfig1-dev
       - uses: actions/checkout@v7
       - name: Install Rust
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - run: cargo test --workspace --locked
-      - run: cargo build --workspace --release --locked
-      - name: Pack
+      - run: cargo build --release --locked -p borrowdisc-gui
+      # Pinned by checksum, because the tool is run on the build machine.
+      - name: Get appimagetool
         run: |
-          mkdir dist
-          cp target/release/borrowdisc-gui target/release/borrowdisc-cli LICENSE README.md dist/
-          tar -C dist -czf "BorrowDisc-$VERSION-linux-x86_64.tar.gz" .
+          curl --proto '=https' -sSfL -o /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  /tmp/appimagetool" | sha256sum -c
+          chmod +x /tmp/appimagetool
+      - name: Build the AppImage and the .deb
+        run: bash packaging/linux.sh "$VERSION" /tmp/appimagetool
       - uses: actions/upload-artifact@v7
         with:
           name: linux
-          path: BorrowDisc-*.tar.gz
+          path: dist/*
           retention-days: 1
 
   macos:
@@ -138,26 +140,22 @@ jobs:
     runs-on: macos-latest
     env:
       VERSION: ${{ needs.check-version.outputs.version }}
+      MACOSX_DEPLOYMENT_TARGET: "10.12"
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal
       - run: rustup default stable
       - run: rustup target add x86_64-apple-darwin
       - run: cargo test --workspace --locked
-      # The Intel programs are cross-compiled and not tested here.
-      - name: Build and pack both architectures
-        run: |
-          for pair in aarch64:arm64 x86_64:x86_64; do
-            target="${pair%:*}-apple-darwin"
-            cargo build --workspace --release --locked --target "$target"
-            mkdir "dist-$target"
-            cp "target/$target/release/borrowdisc-gui" "target/$target/release/borrowdisc-cli" LICENSE README.md "dist-$target/"
-            tar -C "dist-$target" -czf "BorrowDisc-$VERSION-macos-${pair#*:}.tar.gz" .
-          done
+      # The Intel program is cross-compiled and not tested here.
+      - run: cargo build --release --locked -p borrowdisc-gui --target aarch64-apple-darwin
+      - run: cargo build --release --locked -p borrowdisc-gui --target x86_64-apple-darwin
+      - name: Build the application and the disk image
+        run: bash packaging/macos.sh "$VERSION"
       - uses: actions/upload-artifact@v7
         with:
           name: macos
-          path: BorrowDisc-*.tar.gz
+          path: dist/*
           retention-days: 1
 
   # Publishes only if every ticked system was built.
@@ -189,9 +187,15 @@ jobs:
             if [[ -n "$PREVIOUS" ]]; then
               notes+=$'\n\n'"Windows, update: close BorrowDisc and extract BorrowDisc-Update-$VERSION.zip into %LOCALAPPDATA%\\Programs\\BorrowDisc, replacing the files. Running the new installer works too."
             fi
+            if [[ "$PREVIOUS" == 0.0.1 ]]; then
+              notes+=$'\n\n'"Coming from 0.0.1: use the installer or the Update button, not the ZIP."
+            fi
           else
             # The Windows app offers whatever is "latest" as an update.
             latest=(--latest=false)
+          fi
+          if [[ "$PREVIOUS" == 0.0.1 ]]; then
+            notes+=$'\n\n'"Linux and macOS 0.0.1 cannot update itself to this version: download it once by hand."
           fi
           gh release create "v$VERSION" dist/* \
             --target "$GITHUB_SHA" \

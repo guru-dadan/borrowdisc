@@ -95,9 +95,11 @@ File yang sudah ada tidak boleh ditimpa saat folder disiapkan. Path diurus `crat
 
 ## Rilis
 
-- GUI mengecek rilis terbaru lewat `curl` (`crates/gui/src/update.rs`) dan memperbarui diri: Windows lewat `BorrowDisc-Setup-x.y.z.exe`, Linux dan macOS dengan menimpa file program dari arsip `.tar.gz` (butuh `curl` dan `tar`). Nama file rilis, isi arsip, dan format tag `vx.y.z` jangan diubah tanpa mengubah kode itu.
+- GUI mengecek rilis terbaru lewat `curl` (`crates/gui/src/update.rs`) dan memperbarui diri sesuai cara pasangnya: installer Windows, AppImage, `.deb` (`pkexec apt-get`), atau `.app` macOS. Nama file rilis, nama program `borrowdisc`, lokasi `/usr/bin/borrowdisc`, isi `.app`, dan format tag `vx.y.z` jangan diubah tanpa mengubah kode itu.
+- Nama package tetap `borrowdisc-gui`, tetapi programnya `borrowdisc`. CLI hanya untuk pengembangan dan tidak ikut dirilis.
+- Ikon di `assets/` dibuat oleh `node assets/make-icons.js`; script paket Linux dan macOS ada di `packaging/`.
 - Versi ada di `[workspace.package]` pada `Cargo.toml`, dimulai dari 0.0.1.
-- Rilis dibuat manual: GitHub > Actions > **Release** > **Run workflow** (branch `main`), lalu centang sistem yang dibangun (default hanya Windows). Linux dan macOS hanya menghasilkan arsip `.tar.gz` dan belum diuji. Linux dibangun di container `ubuntu:22.04` (glibc 2.35), macOS untuk arm64 dan x86_64. Syarat minimum ada di README.md; perbarui jika build berubah. Rilis tanpa Windows tidak ditandai `latest`, supaya aplikasi Windows tidak menawarkannya sebagai update.
-- Hasil rilis: installer `BorrowDisc-Setup-x.y.z.exe` (script `installer/borrowdisc.iss`, Inno Setup). Mulai rilis kedua ada juga `BorrowDisc-Update-x.y.z.zip` untuk diekstrak menimpa instalasi di `%LOCALAPPDATA%\Programs\BorrowDisc`.
+- Rilis dibuat manual: GitHub > Actions > **Release** > **Run workflow** (branch `main`), lalu centang sistem yang dibangun (default hanya Windows). Linux menghasilkan AppImage dan `.deb`, macOS `.dmg` universal (ditambah `.app.tar.gz` untuk update). Linux dibangun di container `ubuntu:22.04` (glibc 2.35). Syarat minimum ada di README.md; perbarui jika build berubah. Rilis tanpa Windows tidak ditandai `latest`, supaya aplikasi Windows tidak menawarkannya sebagai update.
+- Hasil rilis Windows: installer `BorrowDisc-Setup-x.y.z.exe` (script `installer/borrowdisc.iss`, Inno Setup). Mulai rilis kedua ada juga `BorrowDisc-Update-x.y.z.zip` untuk diekstrak menimpa instalasi di `%LOCALAPPDATA%\Programs\BorrowDisc`.
 - `AppId` di script installer tidak boleh diganti, dan installer tidak boleh menyentuh `Documents/BorrowDisc`.
 - Workflow menolak versi yang tidak lebih tinggi dari tag `vx.y.z` yang sudah ada. Untuk rilis baru, naikkan versi, jalankan `cargo update --workspace`, commit, push, lalu klik.

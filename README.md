@@ -20,22 +20,30 @@ such as cheat discs.
 The window also needs a graphics card with DirectX 12, Vulkan, Metal or
 OpenGL support.
 
-## Install and update (Windows)
+## Install
 
-From the Releases page, run `BorrowDisc-Setup-x.y.z.exe`. To update, run
-the newer installer, or close BorrowDisc and extract
-`BorrowDisc-Update-x.y.z.zip` into `%LOCALAPPDATA%\Programs\BorrowDisc`.
+Download the file for your system from the Releases page.
+
+| System | File | Install |
+|---|---|---|
+| Windows | `BorrowDisc-Setup-x.y.z.exe` | Run it. |
+| Ubuntu, Debian | `borrowdisc_x.y.z_amd64.deb` | `sudo apt install ./borrowdisc_x.y.z_amd64.deb` |
+| Other Linux | `BorrowDisc-x.y.z-x86_64.AppImage` | Make it executable and run it. |
+| macOS | `BorrowDisc-x.y.z-macos.dmg` | Open it and drag BorrowDisc to Applications. |
+
+The programs are not signed with a paid certificate, so Windows, macOS or an
+antivirus may warn about them or block them the first time.
+
+## Update
 
 BorrowDisc checks GitHub for a newer release when it starts, and when you
-click **Check for updates**. The **Update** button downloads the new version: on Windows it starts the
-installer, on Linux and macOS it replaces the program files and restarts.
-Nothing is installed without that click. Linux needs `curl`.
+click **Check for updates**. The **Update** button downloads the new version
+and installs it: on Windows with the installer, for the `.deb` package after
+asking for your password, and for the AppImage and macOS by replacing the
+program. Nothing is installed without that click. Linux needs `curl`.
 
-## Linux and macOS
-
-Extract the `.tar.gz` for your system into a folder you can write to and
-run `borrowdisc-gui`. The macOS archives are not signed, so macOS may
-block them the first time.
+On Windows you can also close BorrowDisc and extract
+`BorrowDisc-Update-x.y.z.zip` into `%LOCALAPPDATA%\Programs\BorrowDisc`.
 
 ## Games and BIOS
 

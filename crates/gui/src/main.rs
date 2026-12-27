@@ -520,8 +520,16 @@ impl eframe::App for App {
 }
 
 fn main() -> ExitCode {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([1280.0, 960.0])
+        // Matches the .desktop file, so Linux shows the right icon.
+        .with_app_id("borrowdisc");
+    let icon = include_bytes!("../../../assets/icon-256.png");
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(icon) {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 960.0]),
+        viewport,
         ..Default::default()
     };
     let app = App::new();

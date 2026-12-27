@@ -1,5 +1,6 @@
-//! Looks for a newer release on GitHub and, when asked, installs it: on
-//! Windows with its installer, elsewhere by replacing the program files.
+//! Looks for a newer release on GitHub and, when asked, installs it in the way
+//! this copy was installed: the Windows installer, a new AppImage, a .deb
+//! package or a new macOS application.
 //!
 //! Requests go through `curl`, which Windows ships, so no HTTP library is
 //! needed.
@@ -11,8 +12,51 @@ use std::thread;
 
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const RELEASES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases");
-/// What an archive holds, besides the folder itself.
-const PROGRAM_FILES: [&str; 4] = ["borrowdisc-gui", "borrowdisc-cli", "LICENSE", "README.md"];
+/// Where the .deb package puts the program.
+const DEB_PROGRAM: &str = "/usr/bin/borrowdisc";
+/// The application folder in the macOS archive, and the program inside it.
+const MAC_APP: &str = "BorrowDisc.app";
+const MAC_PROGRAM: &str = "Contents/MacOS/borrowdisc";
+
+/// How this copy of the program was installed.
+enum Install {
+    Windows,
+    /// The AppImage file that is running.
+    AppImage(PathBuf),
+    Deb,
+    /// The .app folder that is running.
+    MacApp(PathBuf),
+}
+
+impl Install {
+    /// `None` for a copy that cannot update itself, such as a development
+    /// build on Linux.
+    fn detect() -> Option<Self> {
+        if cfg!(windows) {
+            return Some(Self::Windows);
+        }
+        let program = std::env::current_exe().ok()?;
+        if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            // Set by the AppImage runtime.
+            if let Some(image) = std::env::var_os("APPIMAGE") {
+                return Some(Self::AppImage(image.into()));
+            }
+            return (program == Path::new(DEB_PROGRAM)).then_some(Self::Deb);
+        }
+        if cfg!(target_os = "macos") {
+            return app_folder(&program).map(Self::MacApp);
+        }
+        None
+    }
+}
+
+/// The .app folder a macOS program runs from.
+fn app_folder(program: &Path) -> Option<PathBuf> {
+    program
+        .ancestors()
+        .find(|path| path.extension().is_some_and(|ext| ext == "app"))
+        .map(Path::to_path_buf)
+}
 
 pub enum State {
     Idle,
@@ -46,17 +90,18 @@ impl Updater {
     }
 
     pub fn download(&mut self, version: String) {
-        let platform = archive_platform();
-        if !cfg!(windows) && platform.is_none() {
+        let Some(install) = Install::detect() else {
             let page = format!("Download version {version} from {RELEASES}");
             self.state = State::Message(page);
             return;
-        }
+        };
         let (send, reply) = mpsc::channel();
         thread::spawn(move || {
-            let program = match platform {
-                Some(platform) => update_in_place(&version, platform),
-                None => download_installer(&version),
+            let program = match install {
+                Install::Windows => download_installer(&version),
+                Install::AppImage(image) => update_app_image(&version, image),
+                Install::Deb => update_deb(&version),
+                Install::MacApp(app) => update_mac_app(&version, &app),
             };
             drop(send.send(program));
         });
@@ -170,65 +215,103 @@ fn newer(candidate: &str, current: &str) -> bool {
     matches!((parts(candidate), parts(current)), (Some(a), Some(b)) if a > b)
 }
 
+/// Downloads a file of one release to `target`.
+fn fetch(version: &str, name: &str, target: &Path) -> Result<(), String> {
+    let mut command = curl();
+    command.args(["--location", "--max-time", "600", "--output"]);
+    command.arg(target);
+    command.arg(format!("{RELEASES}/download/v{version}/{name}"));
+    run(&mut command).map(drop)
+}
+
 fn download_installer(version: &str) -> Result<PathBuf, String> {
     let name = format!("BorrowDisc-Setup-{version}.exe");
     let target = std::env::temp_dir().join(&name);
     // Downloaded under another name, so a partial file is never run.
     let partial = target.with_extension("part");
-    let mut command = curl();
-    command.args(["--location", "--max-time", "600", "--output"]);
-    command.arg(&partial);
-    command.arg(format!("{RELEASES}/download/v{version}/{name}"));
-    run(&mut command)?;
+    fetch(version, &name, &partial)?;
     std::fs::rename(&partial, &target).map_err(|error| error.to_string())?;
     Ok(target)
 }
 
-/// The archive name part for systems that update by replacing their files.
-fn archive_platform() -> Option<&'static str> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("linux", "x86_64") => Some("linux-x86_64"),
-        ("macos", "aarch64") => Some("macos-arm64"),
-        ("macos", "x86_64") => Some("macos-x86_64"),
-        _ => None,
-    }
+/// Replaces the running AppImage file with the new one.
+fn update_app_image(version: &str, image: PathBuf) -> Result<PathBuf, String> {
+    let name = format!("BorrowDisc-{version}-x86_64.AppImage");
+    let partial = image.with_extension("part");
+    fetch(version, &name, &partial)?;
+    make_executable(&partial).map_err(|error| error.to_string())?;
+    // A running program can be replaced by renaming over it.
+    std::fs::rename(&partial, &image)
+        .map_err(|error| format!("cannot replace {}: {error}", image.display()))?;
+    Ok(image)
 }
 
-/// Downloads the archive next to the program and unpacks it over the old files.
-/// Returns the new program.
-fn update_in_place(version: &str, platform: &str) -> Result<PathBuf, String> {
-    let program = std::env::current_exe().map_err(|error| error.to_string())?;
-    let folder = program.parent().ok_or("cannot find the program folder")?;
-    let name = format!("BorrowDisc-{version}-{platform}.tar.gz");
-    // A new folder of our own: nobody else can have put files in it.
-    let staging = folder.join(format!(".update-{}", std::process::id()));
-    std::fs::create_dir(&staging)
-        .map_err(|error| format!("cannot write to {}: {error}", folder.display()))?;
-    let archive = staging.join(&name);
-    let mut command = curl();
-    command.args(["--location", "--max-time", "600", "--output"]);
-    command.arg(&archive);
-    command.arg(format!("{RELEASES}/download/v{version}/{name}"));
-    let result = run(&mut command).and_then(|_| unpack_over(&archive, &staging, folder));
+fn make_executable(file: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755))?;
+    }
+    #[cfg(not(unix))]
+    let _ = file;
+    Ok(())
+}
+
+/// A new folder of our own, closed to other users.
+fn new_folder(folder: &Path) -> Result<(), String> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+        .create(folder)
+        .map_err(|error| format!("cannot write to {}: {error}", folder.display()))
+}
+
+/// Installs the new package. `pkexec` asks for the password.
+fn update_deb(version: &str) -> Result<PathBuf, String> {
+    let name = format!("borrowdisc_{version}_amd64.deb");
+    let staging = std::env::temp_dir().join(format!("borrowdisc-update-{}", std::process::id()));
+    new_folder(&staging)?;
+    let package = staging.join(&name);
+    let result = fetch(version, &name, &package).and_then(|()| {
+        let mut command = Command::new("pkexec");
+        command.args(["apt-get", "install", "--yes"]).arg(&package);
+        run(&mut command)
+    });
     // Leftovers are harmless, so a failure to remove them is not reported.
     let _ = std::fs::remove_dir_all(&staging);
-    result.map(|()| folder.join(PROGRAM_FILES[0]))
+    result.map(|_| PathBuf::from(DEB_PROGRAM))
 }
 
-fn unpack_over(archive: &Path, staging: &Path, folder: &Path) -> Result<(), String> {
+/// Puts the new application folder where the running one is.
+fn update_mac_app(version: &str, app: &Path) -> Result<PathBuf, String> {
+    let name = format!("BorrowDisc-{version}-macos.app.tar.gz");
+    let parent = app.parent().ok_or("cannot find the program folder")?;
+    let staging = parent.join(format!(".update-{}", std::process::id()));
+    new_folder(&staging)?;
+    let archive = staging.join(&name);
+    let result = fetch(version, &name, &archive).and_then(|()| swap_app(&archive, &staging, app));
+    let _ = std::fs::remove_dir_all(&staging);
+    result.map(|()| app.join(MAC_PROGRAM))
+}
+
+fn swap_app(archive: &Path, staging: &Path, app: &Path) -> Result<(), String> {
     let mut command = Command::new("tar");
     command.arg("-xzf").arg(archive).arg("-C").arg(staging);
     run(&mut command)?;
+    let new = staging.join(MAC_APP);
     // Checked first, so that a bad archive changes nothing.
-    if let Some(missing) = PROGRAM_FILES.iter().find(|f| !staging.join(f).is_file()) {
-        return Err(format!("the archive has no {missing}"));
+    if !new.join(MAC_PROGRAM).is_file() {
+        return Err("the archive has no program".to_owned());
     }
-    // A running program can be replaced by renaming over it.
-    for file in PROGRAM_FILES {
-        std::fs::rename(staging.join(file), folder.join(file))
-            .map_err(|error| format!("cannot replace {file}: {error}"))?;
-    }
-    Ok(())
+    let old = staging.join("old.app");
+    std::fs::rename(app, &old).map_err(|error| format!("cannot replace the program: {error}"))?;
+    std::fs::rename(&new, app).map_err(|error| {
+        // Put the old one back.
+        let _ = std::fs::rename(&old, app);
+        format!("cannot replace the program: {error}")
+    })
 }
 
 #[cfg(test)]
@@ -245,25 +328,28 @@ mod tests {
     }
 
     #[test]
-    fn an_archive_replaces_the_program_files() {
-        let root = std::env::temp_dir().join(format!("borrowdisc-update-{}", std::process::id()));
-        let [new, staging, folder] = ["new", "staging", "folder"].map(|name| root.join(name));
-        for path in [&new, &staging, &folder] {
-            std::fs::create_dir_all(path).unwrap();
+    fn an_archive_replaces_the_application() {
+        let root = std::env::temp_dir().join(format!("borrowdisc-test-{}", std::process::id()));
+        let [new, staging, app] = ["new", "staging", "Renamed.app"].map(|name| root.join(name));
+        for (folder, content) in [(new.join(MAC_APP), "new"), (app.clone(), "old")] {
+            let program = folder.join(MAC_PROGRAM);
+            std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+            std::fs::write(program, content).unwrap();
         }
-        for file in PROGRAM_FILES {
-            std::fs::write(new.join(file), "new").unwrap();
-            std::fs::write(folder.join(file), "old").unwrap();
-        }
+        std::fs::create_dir_all(&staging).unwrap();
         let archive = root.join("release.tar.gz");
         let mut pack = Command::new("tar");
-        pack.arg("-czf").arg(&archive).arg("-C").arg(&new).arg(".");
+        pack.arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&new)
+            .arg(MAC_APP);
         run(&mut pack).unwrap();
 
-        unpack_over(&archive, &staging, &folder).unwrap();
-        for file in PROGRAM_FILES {
-            assert_eq!(std::fs::read_to_string(folder.join(file)).unwrap(), "new");
-        }
+        swap_app(&archive, &staging, &app).unwrap();
+        let program = app.join(MAC_PROGRAM);
+        assert_eq!(std::fs::read_to_string(&program).unwrap(), "new");
+        assert_eq!(app_folder(&program), Some(app));
         std::fs::remove_dir_all(root).unwrap();
     }
 
