@@ -2,6 +2,8 @@
 //!
 //! Source: <https://psx-spx.consoledev.net/dmachannels/>
 
+pub const MDEC_IN: usize = 0;
+pub const MDEC_OUT: usize = 1;
 pub const GPU: usize = 2;
 pub const CDROM: usize = 3;
 pub const SPU: usize = 4;
@@ -68,14 +70,15 @@ impl Dma {
         self.dicr & (1 << 15) != 0 || (self.dicr & (1 << 23) != 0 && self.dicr & 0x7F00_0000 != 0)
     }
 
-    /// The first channel that is allowed to run now.
-    pub fn ready(&self) -> Option<usize> {
+    /// The first channel that is allowed to run now. `device` says whether the
+    /// device on a channel takes or has data.
+    pub fn ready(&self, mut device: impl FnMut(usize) -> bool) -> Option<usize> {
         (0..7).find(|&n| {
             let chcr = self.channels[n].chcr;
             let enabled = self.dpcr & (8 << (4 * n)) != 0;
             // The ordering table clear has no device request: it needs the
             // manual trigger.
-            enabled && chcr & CHCR_START != 0 && (n != OTC || chcr & CHCR_TRIGGER != 0)
+            enabled && chcr & CHCR_START != 0 && (n != OTC || chcr & CHCR_TRIGGER != 0) && device(n)
         })
     }
 

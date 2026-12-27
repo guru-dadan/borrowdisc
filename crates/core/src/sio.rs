@@ -3,16 +3,21 @@
 //! Source: <https://psx-spx.consoledev.net/controllersandmemorycards/>
 
 mod memcard;
+mod pad;
 #[cfg(test)]
 mod tests;
 
 use crate::irq::{self, Irq};
 pub use memcard::MemCard;
 use memcard::Transfer;
+use pad::Pad;
 
-/// Buttons of a digital controller, as bits of its switch halfword.
+/// Buttons of a controller, as bits of its switch halfword.
 pub mod button {
     pub const SELECT: u16 = 1 << 0;
+    /// The stick buttons, only reported in analog mode.
+    pub const L3: u16 = 1 << 1;
+    pub const R3: u16 = 1 << 2;
     pub const START: u16 = 1 << 3;
     pub const UP: u16 = 1 << 4;
     pub const RIGHT: u16 = 1 << 5;
@@ -49,8 +54,7 @@ enum Device {
     /// Waiting for the address byte.
     #[default]
     Idle,
-    /// The next byte of the controller reply, counted from 1.
-    Pad(u8),
+    Pad(pad::Transfer),
     Card(Transfer),
     /// Nothing answers until the port is released.
     Silent,
@@ -70,8 +74,8 @@ pub struct Sio {
     ack_low: u32,
     interrupt: bool,
     device: Device,
-    /// Pressed buttons of the controller in each port; `None` is unplugged.
-    pads: [Option<u16>; 2],
+    /// The controller in each port; `None` is unplugged.
+    pads: [Option<Pad>; 2],
     pub cards: [Option<MemCard>; 2],
 }
 
@@ -79,7 +83,35 @@ impl Sio {
     /// Sets the pressed buttons of the controller in a port (0 or 1), or
     /// unplugs it.
     pub fn set_pad(&mut self, port: usize, pressed: Option<u16>) {
-        self.pads[port] = pressed;
+        self.pads[port] = pressed.map(|buttons| Pad {
+            buttons,
+            ..self.pads[port].unwrap_or_default()
+        });
+    }
+
+    /// Sets the sticks of a plugged in controller: right x and y, then left x
+    /// and y, with 80h in the middle and 0 to the left and up.
+    pub fn set_sticks(&mut self, port: usize, sticks: [u8; 4]) {
+        if let Some(pad) = &mut self.pads[port] {
+            pad.sticks = sticks;
+        }
+    }
+
+    /// Presses the Analog button. Software may have locked the mode.
+    pub fn toggle_analog(&mut self, port: usize) {
+        if let Some(pad) = &mut self.pads[port] {
+            pad.toggle_analog();
+        }
+    }
+
+    /// Whether the controller is in analog mode (its red light).
+    pub fn analog(&self, port: usize) -> bool {
+        self.pads[port].is_some_and(|pad| pad.analog)
+    }
+
+    /// How hard the small and the large motor of the controller run.
+    pub fn motors(&self, port: usize) -> [u8; 2] {
+        self.pads[port].map_or([0; 2], |pad| pad.motors)
     }
 
     fn port(&self) -> usize {
@@ -163,23 +195,19 @@ impl Sio {
         match self.device {
             Device::Idle => {
                 self.device = match byte {
-                    0x01 if self.pads[port].is_some() => Device::Pad(1),
+                    0x01 if self.pads[port].is_some() => Device::Pad(pad::Transfer::default()),
                     0x81 if self.cards[port].is_some() => Device::Card(Transfer::default()),
                     _ => Device::Silent,
                 };
                 (0xFF, !matches!(self.device, Device::Silent))
             }
-            Device::Pad(step) => {
-                // Released buttons read as ones.
-                let switches = !self.pads[port].unwrap_or(0);
-                let (reply, more) = match step {
-                    1 => (0x41, byte == 0x42),
-                    2 => (0x5A, true),
-                    3 => (switches as u8, true),
-                    _ => ((switches >> 8) as u8, false),
+            Device::Pad(mut transfer) => {
+                let Some(pad) = &mut self.pads[port] else {
+                    return (0xFF, false);
                 };
+                let (reply, more) = transfer.exchange(pad, byte);
                 self.device = if more {
-                    Device::Pad(step + 1)
+                    Device::Pad(transfer)
                 } else {
                     Device::Silent
                 };

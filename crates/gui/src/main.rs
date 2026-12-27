@@ -40,6 +40,7 @@ enum Action {
     Rescan,
     CheckUpdate,
     Update(String),
+    ToggleAnalog,
 }
 
 /// What the data folder holds, read at start and on request.
@@ -113,6 +114,7 @@ struct App {
     /// Open while the console is on, so a new output device is picked up at
     /// the next start.
     audio: Option<Audio>,
+    input: input::Input,
     next_frame: Instant,
     /// When a memory card last changed without being written to disk.
     unsaved_cards: [Option<Instant>; 2],
@@ -141,6 +143,7 @@ impl App {
             system: None,
             texture: None,
             audio: None,
+            input: input::Input::new(),
             next_frame: Instant::now(),
             unsaved_cards: [None; 2],
             error: None,
@@ -153,6 +156,7 @@ impl App {
         self.system = None;
         self.texture = None;
         self.audio = None;
+        self.input.rumble([0; 2]);
         self.error = None;
     }
 
@@ -277,6 +281,11 @@ impl App {
                 self.power_off();
                 self.deck = Deck::default();
             }
+            Action::ToggleAnalog => {
+                if let Some(system) = &mut self.system {
+                    system.bus.sio.toggle_analog(0);
+                }
+            }
             Action::CheckUpdate => self.updater = update::Updater::check(true),
             Action::Update(version) => self.updater.download(version),
             Action::Rescan => {
@@ -348,6 +357,15 @@ impl App {
                     }
                 };
                 add(ui, "Start over", true, Action::StartOver);
+                if let Some(system) = &self.system {
+                    // The Analog button of the controller, and its light.
+                    let label = if system.bus.sio.analog(0) {
+                        "Analog: on"
+                    } else {
+                        "Analog: off"
+                    };
+                    add(ui, label, true, Action::ToggleAnalog);
+                }
                 add(
                     ui,
                     "Check for updates",
@@ -560,10 +578,19 @@ impl eframe::App for App {
         }
         let now = Instant::now();
         if now >= self.next_frame {
+            let state = self.input.read(ctx);
             if let Some(system) = &mut self.system {
-                system.bus.sio.set_pad(0, Some(input::pressed(ctx)));
+                let sio = &mut system.bus.sio;
+                sio.set_pad(0, Some(state.buttons));
+                sio.set_sticks(0, state.sticks);
+                if state.analog {
+                    sio.toggle_analog(0);
+                }
             }
             self.emulate_frame();
+            if let Some(system) = &self.system {
+                self.input.rumble(system.bus.sio.motors(0));
+            }
             self.update_texture(ctx);
             // Do not try to catch up after a stall.
             self.next_frame = (self.next_frame + FRAME_TIME).max(now);

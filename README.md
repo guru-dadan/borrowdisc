@@ -47,17 +47,23 @@ or another program is holding is waited for, for up to a minute.
 
 ## Controls
 
-The keyboard is the controller in port 1.
+The keyboard and a gamepad are the controller in port 1, a DualShock.
 
-| Controller | Key |
-|---|---|
-| Directions | Arrow keys |
-| Cross, Circle | X, C |
-| Square, Triangle | Z, S |
-| L1, R1 | Q, E |
-| L2, R2 | 1, 3 |
-| Start, Select | Enter, Backspace |
-| Open or close the lid | L |
+| Controller | Key | Gamepad |
+|---|---|---|
+| Directions | Arrow keys | D-pad |
+| Cross, Circle | X, C | Bottom, right button |
+| Square, Triangle | Z, S | Left, top button |
+| L1, R1 | Q, E | Shoulder buttons |
+| L2, R2 | 1, 3 | Triggers |
+| L3, R3 | | Press the sticks |
+| Start, Select | Enter, Backspace | Start, Select |
+| Analog mode | A | Guide button, if the system passes it on |
+| Open or close the lid | L | |
+
+The sticks and L3, R3 work in analog mode. Many games switch it on by
+themselves; otherwise press A or the **Analog** button at the top. Rumble
+needs a gamepad whose motors your system supports.
 
 Memory cards are `card1.mcr` and `card2.mcr` in the `memcards` folder. They
 are plain 128 KB images, as other emulators use.

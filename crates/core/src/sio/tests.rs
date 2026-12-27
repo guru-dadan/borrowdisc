@@ -85,3 +85,70 @@ fn a_new_card_is_formatted() {
     assert!(MemCard::from_image(card.image()).is_some());
     assert!(MemCard::from_image(&[0; 4]).is_none());
 }
+
+/// A command with its data bytes, as the replies after the ID.
+fn pad_command(sio: &mut Sio, command: u8, data: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0x01, command, 0];
+    bytes.extend_from_slice(data);
+    talk(sio, 0, &bytes).0.split_off(1)
+}
+
+fn configure(sio: &mut Sio, enter: bool) {
+    pad_command(sio, 0x43, &[u8::from(enter), 0]);
+}
+
+#[test]
+fn the_analog_button_adds_the_sticks() {
+    let mut sio = Sio::default();
+    sio.set_pad(0, Some(button::L3));
+    sio.set_sticks(0, [1, 2, 3, 4]);
+    // In digital mode the stick buttons do not exist.
+    assert_eq!(
+        pad_command(&mut sio, 0x42, &[0; 2]),
+        [0x41, 0x5A, 0xFF, 0xFF]
+    );
+    sio.toggle_analog(0);
+    assert_eq!(
+        pad_command(&mut sio, 0x42, &[0; 6]),
+        [0x73, 0x5A, 0xFD, 0xFF, 1, 2, 3, 4]
+    );
+}
+
+#[test]
+fn software_switches_to_analog_and_locks_it() {
+    let mut sio = Sio::default();
+    sio.set_pad(0, Some(0));
+    // Commands of the configuration mode get no answer outside it.
+    assert_eq!(pad_command(&mut sio, 0x44, &[1, 3])[1], 0xFF);
+    configure(&mut sio, true);
+    assert_eq!(pad_command(&mut sio, 0x44, &[1, 3, 0, 0, 0, 0])[0], 0xF3);
+    assert_eq!(
+        pad_command(&mut sio, 0x45, &[0; 6])[2..],
+        [0x01, 0x02, 0x01, 0x02, 0x01, 0x00]
+    );
+    assert_eq!(
+        pad_command(&mut sio, 0x46, &[1, 0, 0, 0, 0, 0])[2..],
+        [0, 0, 0x01, 0x01, 0x01, 0x14]
+    );
+    configure(&mut sio, false);
+    sio.toggle_analog(0);
+    assert!(sio.analog(0));
+}
+
+#[test]
+fn the_motors_follow_the_mapping() {
+    let mut sio = Sio::default();
+    sio.set_pad(0, Some(0));
+    // The old way drives one motor.
+    pad_command(&mut sio, 0x42, &[0x40, 0x01]);
+    assert_eq!(sio.motors(0), [0xFF, 0]);
+
+    configure(&mut sio, true);
+    let old = pad_command(&mut sio, 0x4D, &[0, 1, 0xFF, 0xFF, 0xFF, 0xFF]);
+    assert_eq!(old[2..], [0xFF; 6]);
+    configure(&mut sio, false);
+    pad_command(&mut sio, 0x42, &[0x01, 0x80]);
+    assert_eq!(sio.motors(0), [0xFF, 0x80]);
+    pad_command(&mut sio, 0x42, &[0, 0]);
+    assert_eq!(sio.motors(0), [0, 0]);
+}

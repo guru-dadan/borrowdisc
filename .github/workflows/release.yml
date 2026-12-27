@@ -111,7 +111,7 @@ jobs:
       - name: Install the build tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends build-essential ca-certificates curl file pkg-config libfontconfig1-dev libasound2-dev
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl file pkg-config libfontconfig1-dev libasound2-dev libudev-dev
       - uses: actions/checkout@v7
       - name: Install Rust
         run: |

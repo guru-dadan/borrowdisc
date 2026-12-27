@@ -6,6 +6,7 @@ use crate::cdrom::Cdrom;
 use crate::dma::{self, Dma};
 use crate::gpu::Gpu;
 use crate::irq::{self, Irq};
+use crate::mdec::Mdec;
 use crate::sio::Sio;
 use crate::spu::Spu;
 use crate::timers::Timers;
@@ -28,10 +29,10 @@ const GP0: u32 = IO_BASE + 0x810;
 const GP1: u32 = IO_BASE + 0x814;
 const CDROM_START: u32 = IO_BASE + 0x800;
 const CDROM_END: u32 = IO_BASE + 0x804;
+const MDEC_START: u32 = IO_BASE + 0x820;
+const MDEC_END: u32 = IO_BASE + 0x828;
 const SPU_START: u32 = IO_BASE + 0xC00;
 const SPU_END: u32 = IO_BASE + 0x1000;
-/// Longest linked list followed, so that a looping list cannot hang.
-const LIST_LIMIT: u32 = 0x10_0000;
 const CACHE_CONTROL: u32 = 0xFFFE_0130;
 
 /// Access width in bytes.
@@ -59,6 +60,7 @@ pub struct Bus {
     pub cdrom: Cdrom,
     pub sio: Sio,
     pub spu: Spu,
+    pub mdec: Mdec,
     timers: Timers,
     dma: Dma,
 }
@@ -105,6 +107,7 @@ impl Bus {
             cdrom: Cdrom::default(),
             sio: Sio::default(),
             spu: Spu::default(),
+            mdec: Mdec::default(),
             timers: Timers::default(),
             dma: Dma::default(),
         }
@@ -204,6 +207,13 @@ impl Bus {
                 _ => low,
             };
         }
+        if (MDEC_START..MDEC_END).contains(&physical) {
+            let offset = physical - MDEC_START;
+            let value = self.mdec.read(offset & !3) >> (8 * (offset & 3));
+            // Reading may have made room for more.
+            self.run_dma();
+            return value;
+        }
         let shift = 8 * (physical & 3);
         match physical & !3 {
             I_STAT => u32::from(self.irq.status) >> shift,
@@ -252,6 +262,11 @@ impl Bus {
             }
             return;
         }
+        if (MDEC_START..MDEC_END).contains(&physical) {
+            self.mdec.write((physical - MDEC_START) & !3, value);
+            self.run_dma();
+            return;
+        }
         let shift = 8 * (physical & 3);
         match physical & !3 {
             I_STAT if shift == 0 => self.irq.acknowledge(value as u16),
@@ -275,8 +290,15 @@ impl Bus {
 
     /// Runs every DMA channel that was started. Transfers finish instantly.
     fn run_dma(&mut self) {
-        while let Some(n) = self.dma.ready() {
+        while let Some(n) = self
+            .dma
+            .ready(|n| n != dma::MDEC_OUT || self.mdec.output_requested())
+        {
             match n {
+                dma::MDEC_IN => self.dma_mdec_in(),
+                // Waits for more data if the decoder runs dry.
+                dma::MDEC_OUT if !self.dma_mdec_out() => continue,
+                dma::MDEC_OUT => {}
                 dma::GPU => self.dma_gpu(),
                 dma::CDROM => self.dma_cdrom(),
                 dma::SPU => self.dma_spu(),
@@ -304,7 +326,12 @@ impl Bus {
         let mut address = channel.madr;
         if channel.sync_mode() == 2 {
             // Each node: next address in bits 0-23, word count above.
-            for _ in 0..LIST_LIMIT {
+            // A list can loop back on itself. A console would draw it until
+            // the program stepped in, which an instant transfer cannot wait
+            // for, so it ends once a node repeats (found with Brent's method).
+            // UNVERIFIED: seen in Metal Slug X; no hardware test covers it.
+            let (mut mark, mut since, mut span) = (address, 0_u32, 1_u32);
+            loop {
                 let header = self.ram_word(address);
                 for index in 0..header >> 24 {
                     let word = self.ram_word(address.wrapping_add(4 + 4 * index));
@@ -312,8 +339,12 @@ impl Bus {
                 }
                 address = header & 0x00FF_FFFF;
                 // The end marker is FFFFFFh.
-                if address & 0x0080_0000 != 0 {
+                if address & 0x0080_0000 != 0 || address == mark {
                     break;
+                }
+                since += 1;
+                if since == span {
+                    (mark, since, span) = (address, 0, span.saturating_mul(2));
                 }
             }
         } else {
@@ -341,6 +372,51 @@ impl Bus {
             self.set_ram_word(address, u32::from_le_bytes(word));
             address = address.wrapping_add(channel.step());
         }
+    }
+
+    fn dma_mdec_in(&mut self) {
+        let channel = self.dma.channels[dma::MDEC_IN];
+        let mut address = channel.madr;
+        for _ in 0..channel.words() {
+            let word = self.ram_word(address);
+            self.mdec.write_data(word);
+            address = address.wrapping_add(channel.step());
+        }
+        if channel.sync_mode() != 0 {
+            self.dma.channels[dma::MDEC_IN].madr = address & 0x00FF_FFFF;
+        }
+    }
+
+    /// Moves as many blocks as the decoder can fill. Returns whether the
+    /// transfer is complete.
+    fn dma_mdec_out(&mut self) -> bool {
+        let channel = self.dma.channels[dma::MDEC_OUT];
+        let mut address = channel.madr;
+        let sliced = channel.sync_mode() == 1;
+        // A block count of zero stands for 65536.
+        let (size, mut blocks) = if sliced {
+            let count = match channel.bcr >> 16 {
+                0 => 0x1_0000,
+                count => count,
+            };
+            (channel.words() / count, count)
+        } else {
+            (channel.words(), 1)
+        };
+        while blocks > 0 && self.mdec.has_output() {
+            for _ in 0..size {
+                let word = self.mdec.dma_read();
+                self.set_ram_word(address, word);
+                address = address.wrapping_add(channel.step());
+            }
+            blocks -= 1;
+        }
+        if sliced {
+            let channel = &mut self.dma.channels[dma::MDEC_OUT];
+            channel.madr = address & 0x00FF_FFFF;
+            channel.bcr = (channel.bcr & 0xFFFF) | blocks << 16;
+        }
+        blocks == 0
     }
 
     fn dma_spu(&mut self) {
@@ -415,6 +491,22 @@ mod tests {
         bus.irq.status = 0b101;
         bus.write(I_STAT, Width::Word, !0b001).unwrap();
         assert_eq!(bus.irq.status, 0b100);
+    }
+
+    #[test]
+    fn a_looping_gpu_list_ends() {
+        let mut bus = Bus::new();
+        // Three empty nodes, the last pointing back to the second.
+        for (address, next) in [(0x100, 0x200), (0x200, 0x300), (0x300, 0x200)] {
+            bus.set_ram_word(address, next);
+        }
+        bus.write(IO_BASE + 0x0F0, Width::Word, 0x0000_0800)
+            .unwrap();
+        bus.write(IO_BASE + 0x0A0, Width::Word, 0x100).unwrap();
+        bus.write(IO_BASE + 0x0A8, Width::Word, 0x0100_0401)
+            .unwrap();
+        // The channel is no longer busy.
+        assert_eq!(bus.read(IO_BASE + 0x0A8, Width::Word), Ok(0x401));
     }
 
     #[test]

@@ -37,7 +37,7 @@ Maintainer: BorrowDisc project <noreply@github.com>
 Section: games
 Priority: optional
 Homepage: https://github.com/guru-dadan/borrowdisc
-Depends: libc6 (>= 2.35), libfontconfig1, libasound2, libx11-6, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, curl
+Depends: libc6 (>= 2.35), libfontconfig1, libasound2, libudev1, libx11-6, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, curl
 Recommends: libgl1, libvulkan1, pkexec | policykit-1
 Description: PS1 emulator with full lid control
  Open the lid, swap the disc and close it again, as on the real console.

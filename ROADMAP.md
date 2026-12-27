@@ -51,7 +51,7 @@ Status: logo boot SCPH-1001 sudah tampil. Perbandingan dengan gambar referensi p
 
 - [x] GTE (COP2) lengkap beserta flag (`gte/test-all` lulus 1150/1150)
 - [x] Controller digital lewat SIO dengan keyboard
-- [ ] Gamepad (butuh crate tambahan; di Linux perlu `libudev`)
+- [x] Gamepad lewat `gilrs` (di Linux perlu `libudev`; belum dicoba dengan stik fisik)
 - [x] Memory card (file di disk)
 
 **Selesai kalau:** `gte/test-all` lulus, dan demo 3D bisa dikendalikan.
@@ -75,7 +75,7 @@ Status: perilaku tutup diuji dengan unit test, dan BIOS SCPH-1001 bisa mem-boot 
 
 - [ ] SPU: 24 voice, ADPCM, ADSR, reverb (sudah ditulis di `core` dan diputar di GUI; belum dibandingkan dengan konsol asli)
 - [ ] CD-DA dan XA audio (sudah ditulis; CD-DA jalan di CD Player BIOS, XA baru diuji dengan unit test, maju/mundur cepat belum ada)
-- [ ] MDEC (FMV)
+- [x] MDEC (FMV) (test `mdec` dari ps1-tests menghasilkan gambar yang benar; beberapa piksel masih beda satu tingkat dari konsol asli, dan decoding masih instan)
 - [ ] Sinkronisasi audio dan video
 
 **Selesai kalau:** game komersial (salinan milik sendiri) bisa dimainkan dari awal dengan suara dan FMV.
@@ -85,7 +85,7 @@ Status: intro BIOS SCPH-1001 menghasilkan suara (direkam lewat CLI `--audio`). `
 ## Fase 6: Kenyamanan pemain
 
 - [ ] Save state (termasuk status tutup dan disc aktif)
-- [ ] Analog dan DualShock dengan getar
+- [x] Analog dan DualShock dengan getar (protokol diuji dengan unit test; belum dicoba dengan game dan stik fisik)
 - [ ] Format disc tambahan (CHD, ISO, M3U untuk multi-disc)
 - [ ] Pengaturan, daftar game, fullscreen
 - [ ] Rilis pertama untuk Windows
