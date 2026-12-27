@@ -5,6 +5,7 @@
 
 mod deck;
 mod setup;
+mod theme;
 mod update;
 mod view;
 
@@ -277,18 +278,17 @@ impl App {
 
     fn header(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         ui.horizontal(|ui| {
+            view::logo(ui, 40.0);
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new("BorrowDisc").font(theme::heading(26.0)));
             ui.label(
-                egui::RichText::new("BorrowDisc")
-                    .size(34.0)
-                    .strong()
-                    .color(view::INK),
+                egui::RichText::new(update::CURRENT)
+                    .size(13.0)
+                    .color(theme::MUTED),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let mut add = |ui: &mut egui::Ui, label: &str, enabled: bool, action: Action| {
-                    let button = view::button(label, egui::Color32::TRANSPARENT, view::INK)
-                        .stroke(egui::Stroke::new(1.5, view::INK))
-                        .min_size(egui::vec2(0.0, 40.0));
-                    if ui.add_enabled(enabled, button).clicked() {
+                    if view::tool_button(ui, label, enabled) {
                         actions.push(action);
                     }
                 };
@@ -318,50 +318,58 @@ impl App {
             update::State::Downloading(_) => "Downloading the new version…".to_owned(),
         };
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(text).size(16.0));
-            if let update::State::Available(version) = &self.updater.state {
-                let button = view::button("Update", view::ORANGE, view::INK);
-                let hint = "Downloads the new version, installs it and restarts BorrowDisc.";
-                if ui.add(button).on_hover_text(hint).clicked() {
-                    actions.push(Action::Update(version.clone()));
-                }
-            }
-        });
+        egui::Frame::NONE
+            .fill(theme::CARD)
+            .corner_radius(14)
+            .inner_margin(egui::Margin::symmetric(14, 6))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(text).size(15.0));
+                    if let update::State::Available(version) = &self.updater.state {
+                        let button = view::button("Update", theme::ORANGE, theme::INK);
+                        let hint =
+                            "Downloads the new version, installs it and restarts BorrowDisc.";
+                        if ui.add(button).on_hover_text(hint).clicked() {
+                            actions.push(Action::Update(version.clone()));
+                        }
+                    }
+                });
+            });
     }
 
-    fn screen(&mut self, ui: &mut egui::Ui, size: egui::Vec2, actions: &mut Vec<Action>) {
-        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-        ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(22), view::SCREEN);
-        match self.deck.phase {
-            Phase::Idle => view::on_screen(ui, rect, |ui| {
-                ui.add_space(ui.available_height() / 2.0 - 40.0);
-                ui.vertical_centered(|ui| {
-                    view::title(ui, "No disc", 32.0);
-                    view::muted(ui, "Pick a disc from the shelf, then close the lid.");
-                });
-            }),
-            Phase::Codes => view::on_screen(ui, rect, |ui| {
-                if view::codes_panel(ui, &mut self.codes) {
-                    actions.push(Action::CodesChosen);
-                }
-            }),
-            Phase::Swap => view::on_screen(ui, rect, |ui| {
-                view::swap_panel(ui, &self.deck, &self.codes);
-            }),
-            Phase::Game => self.game(ui, rect),
-        }
+    fn screen(&mut self, ui: &mut egui::Ui, rect: egui::Rect, actions: &mut Vec<Action>) {
+        view::screen_back(ui, rect);
         let missing_bios = self
             .library
             .bios
             .as_ref()
             .and_then(|bios| bios.as_ref().err());
-        if let Some(message) = self.error.as_ref().or(missing_bios) {
+        let message = self.error.as_ref().or(missing_bios).cloned();
+        // The panels stay above the message.
+        let mut panel = rect;
+        if message.is_some() {
+            panel.max.y -= 34.0;
+        }
+        match self.deck.phase {
+            Phase::Idle => view::on_screen(ui, rect, view::empty_screen),
+            Phase::Codes => view::on_screen(ui, panel, |ui| {
+                // Scrolls in a short window.
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    if view::codes_panel(ui, &mut self.codes) {
+                        actions.push(Action::CodesChosen);
+                    }
+                });
+            }),
+            Phase::Swap => view::on_screen(ui, panel, |ui| {
+                view::swap_panel(ui, &self.deck, &self.codes);
+            }),
+            Phase::Game => self.game(ui, rect),
+        }
+        if let Some(message) = message {
             let builder = egui::UiBuilder::new()
-                .max_rect(rect.shrink(16.0))
+                .max_rect(rect.shrink(28.0))
                 .layout(egui::Layout::bottom_up(egui::Align::Min));
-            ui.new_child(builder).colored_label(view::ORANGE, message);
+            ui.new_child(builder).colored_label(theme::ORANGE, message);
         }
     }
 
@@ -386,68 +394,85 @@ impl App {
         ];
         let mut top = rect.left_top() + egui::vec2(24.0, 22.0);
         for note in notes.into_iter().flatten() {
-            let font = egui::FontId::proportional(15.0);
+            let font = theme::text(15.0);
             let galley = ui
                 .painter()
-                .layout_no_wrap(note.to_owned(), font, view::ON_SCREEN);
+                .layout_no_wrap(note.to_owned(), font, theme::ON_SCREEN);
             let back = egui::Rect::from_min_size(top, galley.size() + egui::vec2(32.0, 20.0));
             ui.painter()
-                .rect_filled(back, egui::CornerRadius::same(10), view::SCREEN);
+                .rect_filled(back, egui::CornerRadius::same(10), theme::SCREEN);
             ui.painter()
-                .galley(top + egui::vec2(16.0, 10.0), galley, view::ON_SCREEN);
+                .galley(top + egui::vec2(16.0, 10.0), galley, theme::ON_SCREEN);
             top.y += back.height() + 8.0;
         }
     }
 
-    fn deck_column(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        ui.vertical_centered(|ui| {
-            if view::console(ui, &self.deck) {
-                actions.push(Action::ToggleLid);
-            }
-            ui.add_space(18.0);
-            let text = match &self.deck.disc {
-                Some(disc) => format!("{} in the deck", disc.name),
-                None => "The deck is empty".to_owned(),
-            };
-            ui.label(egui::RichText::new(text).size(16.0));
-            let label = if self.deck.lid_open {
-                "Close lid"
-            } else {
-                "Open lid"
-            };
-            let button = view::button(label, view::INK, egui::Color32::WHITE)
-                .min_size(egui::vec2(340.0, 56.0));
-            if ui.add(button).on_hover_text("Hotkey: L").clicked() {
-                actions.push(Action::ToggleLid);
-            }
-        });
+    fn deck_column(&self, ui: &mut egui::Ui, rect: egui::Rect, actions: &mut Vec<Action>) {
+        view::card(ui, rect);
+        let builder = egui::UiBuilder::new()
+            .max_rect(rect.shrink(20.0))
+            .layout(egui::Layout::top_down(egui::Align::Center));
+        let ui = &mut ui.new_child(builder);
+        ui.spacing_mut().item_spacing.y = 8.0;
+
+        // Room under the console for the caption and the button.
+        const BELOW: f32 = 112.0;
+        let room = ui.available_size() - egui::vec2(4.0, BELOW);
+        let fit = room / view::CONSOLE;
+        let scale = fit.x.min(fit.y).clamp(0.3, 1.2);
+        let spare = (ui.available_height() - view::CONSOLE.y * scale - BELOW).max(0.0);
+        ui.add_space(spare / 2.0);
+        if view::console(ui, &self.deck, scale) {
+            actions.push(Action::ToggleLid);
+        }
+        ui.add_space(spare / 2.0 + 8.0);
+        let text = match &self.deck.disc {
+            Some(disc) => format!("{} in the deck", disc.name),
+            None => "The deck is empty".to_owned(),
+        };
+        ui.label(egui::RichText::new(text).size(15.0).color(theme::MUTED));
+        ui.add_space(6.0);
+        let label = if self.deck.lid_open {
+            "Close lid"
+        } else {
+            "Open lid"
+        };
+        let button = view::button(label, theme::INK, egui::Color32::WHITE)
+            .min_size(egui::vec2(ui.available_width(), 52.0));
+        if ui.add(button).on_hover_text("Hotkey: L").clicked() {
+            actions.push(Action::ToggleLid);
+        }
     }
 
+    /// Everything fits the window; only a very small one scrolls.
     fn page(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        const GAP: f32 = 16.0;
+        let shelf = view::shelf_height(ui.available_height());
+        ui.spacing_mut().item_spacing.y = 0.0;
         self.header(ui, actions);
         self.update_notice(ui, actions);
-        ui.add_space(10.0);
+        ui.add_space(GAP);
         view::step_bar(ui, self.deck.step());
-        ui.add_space(14.0);
+        ui.add_space(GAP);
 
-        const DECK_WIDTH: f32 = 380.0;
-        const ROW_HEIGHT: f32 = 560.0;
-        let gap = 24.0;
-        let screen_width = (ui.available_width() - DECK_WIDTH - gap).max(420.0);
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            self.screen(ui, egui::vec2(screen_width, ROW_HEIGHT), actions);
-            ui.allocate_ui(egui::vec2(DECK_WIDTH, ROW_HEIGHT), |ui| {
-                self.deck_column(ui, actions);
-            });
-        });
+        let height = (ui.available_height() - shelf - GAP).max(300.0);
+        let size = egui::vec2(ui.available_width(), height);
+        let (row, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let deck_width = (row.width() * 0.31).clamp(340.0, 480.0);
+        let mut screen = row;
+        screen.set_right(row.right() - deck_width - GAP);
+        let mut deck = row;
+        deck.set_left(row.right() - deck_width);
+        self.screen(ui, screen, actions);
+        self.deck_column(ui, deck, actions);
 
-        ui.add_space(14.0);
-        ui.label(egui::RichText::new("Shelf").size(22.0).strong());
+        ui.add_space(GAP);
         let samples = self.library.games.is_empty();
-        if samples {
-            ui.label("Sample discs: put your own .cue, .iso or .chd files in the games folder.");
-        }
+        let hint = if samples {
+            "Sample discs. Put your own .cue or .iso files in the games folder."
+        } else {
+            ""
+        };
         let discs: Vec<Disc> = if samples {
             view::SAMPLES.map(Disc::from_file_name).to_vec()
         } else {
@@ -457,7 +482,7 @@ impl App {
                 .map(|file| Disc::from_file_name(file))
                 .collect()
         };
-        if let Some(disc) = view::shelf(ui, &discs, self.deck.disc.as_ref()) {
+        if let Some(disc) = view::shelf(ui, &discs, self.deck.disc.as_ref(), hint, shelf) {
             actions.push(Action::Insert(disc));
         }
     }
@@ -498,16 +523,12 @@ impl eframe::App for App {
         if ui.input(|input| input.key_pressed(egui::Key::L)) {
             actions.push(Action::ToggleLid);
         }
-        let frame = egui::Frame::NONE.fill(view::PAGE).inner_margin(24);
+        let frame = egui::Frame::NONE.fill(theme::PAGE).inner_margin(24);
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-            ui.visuals_mut().override_text_color = Some(view::INK);
+            ui.visuals_mut().override_text_color = Some(theme::INK);
             egui::ScrollArea::vertical()
                 .auto_shrink(false)
-                .show(ui, |ui| {
-                    // Keep clear of the scroll bar.
-                    ui.set_width(ui.available_width() - 12.0);
-                    self.page(ui, &mut actions);
-                });
+                .show(ui, |ui| self.page(ui, &mut actions));
         });
 
         if !actions.is_empty() {
@@ -521,7 +542,9 @@ impl eframe::App for App {
 
 fn main() -> ExitCode {
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([1280.0, 960.0])
+        .with_inner_size([1280.0, 860.0])
+        .with_min_inner_size([960.0, 640.0])
+        .with_maximized(true)
         // Matches the .desktop file, so Linux shows the right icon.
         .with_app_id("borrowdisc");
     let icon = include_bytes!("../../../assets/icon-256.png");
@@ -538,7 +561,7 @@ fn main() -> ExitCode {
         "BorrowDisc",
         options,
         Box::new(|context| {
-            context.egui_ctx.set_theme(egui::Theme::Light);
+            theme::apply(&context.egui_ctx);
             Ok(Box::new(app))
         }),
     ) {
