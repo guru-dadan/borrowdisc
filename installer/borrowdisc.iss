@@ -17,6 +17,8 @@ PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\BorrowDisc
 DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
+; The Rust toolchain needs Windows 10.
+MinVersion=10.0
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
