@@ -1,13 +1,15 @@
 //! CD-ROM controller and drive, including the lid.
 //!
 //! Source: <https://psx-spx.consoledev.net/cdromdrive/>
-//!
-//! Audio (CD-DA and XA-ADPCM) is not produced yet.
+
+mod audio;
+
+pub use audio::CdAudio;
 
 use std::collections::VecDeque;
 
 use crate::CPU_CLOCK_HZ;
-use crate::disc::{Disc, PREGAP, SECTOR_SIZE, SECTORS_PER_SECOND, from_bcd, msf, to_bcd};
+use crate::disc::{Disc, PREGAP, SECTOR_SIZE, SECTORS_PER_SECOND, Track, from_bcd, msf, to_bcd};
 use crate::irq::{self, Irq};
 
 const INT_DATA: u8 = 1;
@@ -33,6 +35,10 @@ const ERROR_COMMAND: u8 = 0x40;
 const ERROR_NOT_READY: u8 = 0x80;
 
 const MODE_DOUBLE_SPEED: u8 = 1 << 7;
+const MODE_XA_ADPCM: u8 = 1 << 6;
+const MODE_XA_FILTER: u8 = 1 << 3;
+const MODE_REPORT: u8 = 1 << 2;
+const MODE_AUTO_PAUSE: u8 = 1 << 1;
 const MODE_WHOLE_SECTOR: u8 = 1 << 5;
 const MODE_CDDA: u8 = 1 << 0;
 
@@ -53,6 +59,9 @@ const SEEK_DELAY: u32 = CPU_CLOCK_HZ / 10;
 const MOTOR_DELAY: u32 = CPU_CLOCK_HZ / 10;
 /// Time from closing the lid until the table of contents is read.
 pub const SPIN_UP_DELAY: u32 = CPU_CLOCK_HZ;
+
+/// Submode bits of a sector that goes to the audio decoder: audio and real time.
+const SUBMODE_XA: u8 = 0x44;
 
 /// The drive, as seen by someone looking at the console.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +129,10 @@ pub struct Cdrom {
     sector: Box<[u8; SECTOR_SIZE]>,
     data: Vec<u8>,
     data_position: usize,
+    /// Sound on its way to the SPU.
+    pub audio: CdAudio,
+    /// The track that `Play` is in, for auto pause.
+    play_track: u8,
 }
 
 impl Default for Cdrom {
@@ -151,6 +164,8 @@ impl Default for Cdrom {
             sector: Box::new([0; SECTOR_SIZE]),
             data: Vec::new(),
             data_position: 0,
+            audio: CdAudio::default(),
+            play_track: 0,
         }
     }
 }
@@ -186,6 +201,7 @@ impl Cdrom {
         self.spin_up = 0;
         self.motor = false;
         self.activity = Activity::Idle;
+        self.audio.stop();
         self.later = None;
         self.queue.clear();
         // Sent whether or not a command is running.
@@ -239,10 +255,14 @@ impl Cdrom {
                 self.later = Some((later, delay));
             }
         }
-        if self.activity == Activity::Reading {
+        if self.activity != Activity::Idle {
             self.read_delay = self.read_delay.saturating_sub(cycles);
             if self.read_delay == 0 {
-                self.read_next_sector();
+                if self.activity == Activity::Reading {
+                    self.read_next_sector();
+                } else {
+                    self.play_next_sector();
+                }
             }
         }
         self.deliver();
@@ -377,20 +397,7 @@ impl Cdrom {
                 self.shell_opened = self.lid_open;
             }
             0x02 => self.set_location(&parameters),
-            0x03 => {
-                self.seek();
-                let track = parameters.first().and_then(|&value| from_bcd(value));
-                let start = self.disc.as_ref().and_then(|disc| {
-                    let found = disc.tracks().iter().find(|t| Some(t.number) == track);
-                    found.map(|t| t.start)
-                });
-                if let Some(start) = start {
-                    self.position = start;
-                }
-                self.motor = true;
-                self.activity = Activity::Playing;
-                self.acknowledge();
-            }
+            0x03 => self.play(parameters.first().copied()),
             0x06 | 0x1B => {
                 self.motor = true;
                 self.acknowledge();
@@ -415,6 +422,7 @@ impl Cdrom {
                     STOP_DELAY
                 };
                 self.activity = Activity::Idle;
+                self.audio.stop();
                 self.position = 0;
                 self.acknowledge();
                 self.later = Some((Later::Stopped, delay));
@@ -424,6 +432,7 @@ impl Cdrom {
                 // The first response still shows what was going on.
                 self.acknowledge();
                 self.activity = Activity::Idle;
+                self.audio.stop();
                 self.queue.retain(|response| response.interrupt != INT_DATA);
                 self.later = Some((Later::Complete, delay));
             }
@@ -438,12 +447,16 @@ impl Cdrom {
                 };
                 self.mode = 0x20;
                 self.activity = Activity::Idle;
+                self.audio.stop();
+                self.audio.set_muted(false);
                 self.motor = self.ready();
                 self.target = None;
                 self.later = Some((Later::Complete, delay));
             }
-            // Mute and Demute only matter once there is audio.
-            0x0B | 0x0C => self.acknowledge(),
+            0x0B | 0x0C => {
+                self.audio.set_muted(command == 0x0B);
+                self.acknowledge();
+            }
             0x0D => {
                 self.filter = [parameters[0], parameters[1]];
                 self.acknowledge();
@@ -497,6 +510,92 @@ impl Cdrom {
             }
             _ => unreachable!("checked above"),
         }
+    }
+
+    /// Plays from the given track, else from a pending `Setloc` target, else from
+    /// where the head is.
+    fn play(&mut self, track: Option<u8>) {
+        let seek = if self.seek() { SEEK_DELAY } else { 0 };
+        let track = track.and_then(from_bcd);
+        if let Some(disc) = &self.disc {
+            let found = disc.tracks().iter().find(|t| Some(t.number) == track);
+            if let Some(found) = found {
+                self.position = found.start;
+            }
+            self.play_track = disc.track_at(self.position).number;
+        }
+        self.motor = true;
+        self.activity = Activity::Playing;
+        self.read_delay = seek + self.sector_delay();
+        self.acknowledge();
+    }
+
+    fn play_next_sector(&mut self) {
+        self.read_delay = self.sector_delay();
+        let mut sector = Box::new([0; SECTOR_SIZE]);
+        let Some(disc) = &mut self.disc else {
+            return;
+        };
+        let track = disc.track_at(self.position);
+        if !disc.read(self.position, &mut sector) {
+            // The end of the disc stops the motor.
+            self.activity = Activity::Idle;
+            self.motor = false;
+            let stat = self.stat();
+            return self.send(INT_END, vec![stat]);
+        }
+        if self.mode & MODE_AUTO_PAUSE != 0 && track.number != self.play_track {
+            self.activity = Activity::Idle;
+            let stat = self.stat();
+            return self.send(INT_END, vec![stat]);
+        }
+        let position = self.position;
+        self.position += 1;
+        // A data track is silent.
+        if track.audio {
+            self.audio.push_cdda(&sector);
+        }
+        if self.mode & MODE_REPORT != 0 {
+            self.report(position, track, &sector);
+        }
+    }
+
+    /// Every tenth sector, tells where playback is: alternately on the disc and
+    /// within the track.
+    fn report(&mut self, position: u32, track: Track, sector: &[u8; SECTOR_SIZE]) {
+        let absolute = msf(position + PREGAP);
+        if absolute[2] & 0x0F != 0 {
+            return;
+        }
+        let time = if absolute[2] & 0x10 == 0 {
+            absolute
+        } else {
+            let [minutes, seconds, frames] = msf(position.abs_diff(track.start));
+            [minutes, seconds | 0x80, frames]
+        };
+        // UNVERIFIED: the peak is that of this sector's left channel.
+        let peak = sector
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|frame| i16::from_le_bytes([frame[0], frame[1]]).unsigned_abs())
+            .max()
+            .unwrap_or(0)
+            .min(0x7FFF);
+        let [peak_low, peak_high] = peak.to_le_bytes();
+        let index = u8::from(position >= track.start);
+        let bytes = vec![
+            self.stat(),
+            to_bcd(track.number),
+            index,
+            time[0],
+            time[1],
+            time[2],
+            peak_low,
+            peak_high,
+        ];
+        self.queue.retain(|response| response.interrupt != INT_DATA);
+        self.send(INT_DATA, bytes);
     }
 
     fn set_location(&mut self, parameters: &[u8]) {
@@ -663,6 +762,18 @@ impl Cdrom {
         }
         self.position += 1;
         self.last_header.copy_from_slice(&sector[12..20]);
+        // XA-ADPCM sectors go to the SPU and not to the CPU.
+        let audio_sector = sector[15] == 2 && sector[18] & SUBMODE_XA == SUBMODE_XA;
+        let filtered = self.mode & MODE_XA_FILTER != 0;
+        if audio_sector && self.mode & MODE_XA_ADPCM != 0 {
+            let [file, channel] = self.filter;
+            if !filtered || (sector[16] == file && sector[17] & 0x1F == channel) {
+                return self.audio.push_xa(&sector);
+            }
+        }
+        if audio_sector && filtered {
+            return;
+        }
         // A sector that was not collected in time is replaced by the new one.
         self.queue.retain(|response| response.interrupt != INT_DATA);
         let stat = self.stat();
@@ -756,7 +867,12 @@ impl Cdrom {
                     self.parameters.clear();
                 }
             }
-            // Audio volume and sound map registers.
+            (2, 2) => self.audio.set_volume(0, value),
+            (3, 2) => self.audio.set_volume(1, value),
+            (1, 3) => self.audio.set_volume(2, value),
+            (2, 3) => self.audio.set_volume(3, value),
+            (3, 3) => self.audio.control(value),
+            // Sound map registers.
             _ => {}
         }
         self.update_irq(irq);

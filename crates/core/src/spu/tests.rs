@@ -27,7 +27,7 @@ fn playing(flags: u8) -> (Spu, Irq) {
 }
 
 fn run(spu: &mut Spu, irq: &mut Irq, samples: u32) -> Vec<i16> {
-    spu.tick(samples * CYCLES_PER_SAMPLE, irq);
+    spu.tick(samples * CYCLES_PER_SAMPLE, irq, &mut CdAudio::default());
     spu.take_samples()
 }
 

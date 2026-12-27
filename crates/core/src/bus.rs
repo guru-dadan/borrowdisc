@@ -129,7 +129,7 @@ impl Bus {
         self.timers.tick(cycles, video, &mut self.irq);
         self.cdrom.tick(cycles, &mut self.irq);
         self.sio.tick(cycles, &mut self.irq);
-        self.spu.tick(cycles, &mut self.irq);
+        self.spu.tick(cycles, &mut self.irq, &mut self.cdrom.audio);
     }
 
     /// Reads a naturally aligned value.

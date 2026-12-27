@@ -185,3 +185,109 @@ fn bad_commands_report_why() {
         assert_eq!((interrupt, bytes[1]), (INT_ERROR, code));
     }
 }
+
+/// A sound disc of two tracks: every sample of a sector has the same value.
+struct Music;
+
+impl SectorSource for Music {
+    fn read(&mut self, _: u32, sector: &mut [u8; SECTOR_SIZE]) -> bool {
+        for sample in sector.as_chunks_mut::<2>().0 {
+            *sample = 1000_i16.to_le_bytes();
+        }
+        true
+    }
+}
+
+fn music() -> Option<Disc> {
+    let track = |number, start| Track {
+        number,
+        audio: true,
+        start,
+    };
+    Disc::new(vec![track(1, 0), track(2, 12)], 100, Box::new(Music))
+}
+
+/// A disc with nothing but XA-ADPCM sectors of file 1, channel 0.
+struct Speech;
+
+impl SectorSource for Speech {
+    fn read(&mut self, lba: u32, sector: &mut [u8; SECTOR_SIZE]) -> bool {
+        raw_from_data(lba, &[0x11; 2048], sector);
+        sector[16..24].copy_from_slice(&[1, 0, 0x64, 0x01, 1, 0, 0x64, 0x01]);
+        true
+    }
+}
+
+#[test]
+fn play_sends_the_track_to_the_audio_output() {
+    let mut drive = Drive::new(music());
+    drive.command(0x03, &[0x02]);
+    assert_eq!(drive.response().0, INT_ACK);
+    drive.cdrom.tick(SECTOR_DELAY * 2, &mut drive.irq);
+    drive.cdrom.tick(SECTOR_DELAY, &mut drive.irq);
+    assert_eq!(drive.cdrom.audio.next_frame(), [1000, 1000]);
+    assert_eq!(drive.cdrom.position, 13 + 1);
+}
+
+#[test]
+fn mute_silences_and_demute_restores() {
+    let mut drive = Drive::new(music());
+    drive.command(0x03, &[]);
+    drive.response();
+    drive.command(0x0B, &[]);
+    drive.response();
+    drive.cdrom.tick(SECTOR_DELAY, &mut drive.irq);
+    assert_eq!(drive.cdrom.audio.next_frame(), [0, 0]);
+    drive.command(0x0C, &[]);
+    drive.response();
+    assert_eq!(drive.cdrom.audio.next_frame(), [1000, 1000]);
+}
+
+#[test]
+fn auto_pause_stops_at_the_next_track() {
+    let mut drive = Drive::new(music());
+    drive.command(0x0E, &[MODE_AUTO_PAUSE]);
+    drive.response();
+    drive.command(0x03, &[]);
+    drive.response();
+    assert_eq!(drive.response().0, INT_END);
+    assert_eq!(drive.cdrom.position, 12);
+}
+
+#[test]
+fn the_volume_matrix_is_applied_on_request() {
+    let mut drive = Drive::new(music());
+    drive.command(0x03, &[]);
+    drive.response();
+    drive.cdrom.tick(SECTOR_DELAY * 2, &mut drive.irq);
+    // Swap the sides off: left only, at half volume.
+    for (index, port, value) in [(2, 2, 0x40), (2, 3, 0), (3, 1, 0), (3, 2, 0)] {
+        drive.write(0, index);
+        drive.write(port, value);
+    }
+    assert_eq!(drive.cdrom.audio.next_frame(), [1000, 1000]);
+    drive.write(0, 3);
+    drive.write(3, 0x20);
+    assert_eq!(drive.cdrom.audio.next_frame(), [500, 0]);
+}
+
+#[test]
+fn xa_sectors_play_instead_of_reaching_the_cpu() {
+    let mut drive = Drive::new(Disc::new(
+        vec![Track {
+            number: 1,
+            audio: false,
+            start: 0,
+        }],
+        100,
+        Box::new(Speech),
+    ));
+    drive.command(0x0E, &[MODE_XA_ADPCM]);
+    drive.response();
+    drive.command(0x06, &[]);
+    drive.response();
+    drive.cdrom.tick(SECTOR_DELAY * 2, &mut drive.irq);
+    drive.cdrom.tick(SECTOR_DELAY, &mut drive.irq);
+    assert_eq!(drive.cdrom.interrupt, 0);
+    assert!((0..100).any(|_| drive.cdrom.audio.next_frame()[0] != 0));
+}

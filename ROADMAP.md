@@ -61,7 +61,7 @@ Status: dengan BIOS SCPH-1001, intro 3D dan menu tampil, tombol Cross membuka la
 ## Fase 4: CD-ROM dan tutup disc (fitur utama)
 
 - [x] Parser BIN/CUE, multi-track (juga `.iso`)
-- [x] Controller CD-ROM: perintah, FIFO respons, interrupt, timing seek dan baca (timing seek dan spin-up masih perkiraan; audio menyusul di Fase 5)
+- [x] Controller CD-ROM: perintah, FIFO respons, interrupt, timing seek dan baca (timing seek dan spin-up masih perkiraan; audio dibahas di Fase 5)
 - [x] State machine drive: `Tertutup+ada disc`, `Terbuka`, `Tertutup+kosong`, `Spin-up`
 - [x] Aksi pengguna: **buka tutup**, **pilih disc**, **tutup**
 - [x] Bit status ShellOpen dan respons error saat tutup terbuka, termasuk saat sedang membaca
@@ -74,7 +74,7 @@ Status: perilaku tutup diuji dengan unit test, dan BIOS SCPH-1001 bisa mem-boot 
 ## Fase 5: Audio dan video
 
 - [ ] SPU: 24 voice, ADPCM, ADSR, reverb (sudah ditulis di `core` dan diputar di GUI; belum dibandingkan dengan konsol asli)
-- [ ] CD-DA dan XA audio
+- [ ] CD-DA dan XA audio (sudah ditulis; CD-DA jalan di CD Player BIOS, XA baru diuji dengan unit test, maju/mundur cepat belum ada)
 - [ ] MDEC (FMV)
 - [ ] Sinkronisasi audio dan video
 

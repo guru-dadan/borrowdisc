@@ -1,8 +1,6 @@
 //! Sound processing unit: 24 ADPCM voices, envelopes, noise, reverb and 512 KB
 //! of sound RAM. One stereo sample is produced every 768 CPU cycles.
 //!
-//! CD audio is not mixed in yet.
-//!
 //! Source: <https://psx-spx.consoledev.net/soundprocessingunitspu/>
 
 mod envelope;
@@ -11,6 +9,7 @@ mod tables;
 #[cfg(test)]
 mod tests;
 
+use crate::cdrom::CdAudio;
 use crate::irq::{self, Irq};
 use envelope::{Rate, Volume};
 use reverb::Reverb;
@@ -43,6 +42,7 @@ const CONTROL: u32 = 0x1AA;
 const TRANSFER_CONTROL: u32 = 0x1AC;
 const STATUS: u32 = 0x1AE;
 const CURRENT_MAIN_VOLUME: u32 = 0x1B8;
+const CD_VOLUME: u32 = 0x1B0;
 const REVERB_REGISTERS: u32 = 0x1C0;
 const VOICE_VOLUMES: u32 = 0x200;
 /// Registers that have a plain backing store.
@@ -52,6 +52,8 @@ const CONTROL_ENABLE: u16 = 1 << 15;
 const CONTROL_UNMUTE: u16 = 1 << 14;
 const CONTROL_REVERB: u16 = 1 << 7;
 const CONTROL_IRQ: u16 = 1 << 6;
+const CONTROL_CD_REVERB: u16 = 1 << 2;
+const CONTROL_CD: u16 = 1 << 0;
 const MANUAL_WRITE: u16 = 1;
 
 /// Pairs of weights for the previous two samples, in 64ths.
@@ -399,12 +401,12 @@ impl Spu {
         halves[0] | halves[1] << 16
     }
 
-    /// Advances by `cycles` CPU cycles.
-    pub fn tick(&mut self, cycles: u32, irq: &mut Irq) {
+    /// Advances by `cycles` CPU cycles, taking the CD's sound from `cd`.
+    pub fn tick(&mut self, cycles: u32, irq: &mut Irq, cd: &mut CdAudio) {
         self.cycles += cycles;
         while self.cycles >= CYCLES_PER_SAMPLE {
             self.cycles -= CYCLES_PER_SAMPLE;
-            let [left, right] = self.sample(irq);
+            let [left, right] = self.sample(irq, cd.next_frame());
             if self.output.len() < OUTPUT_LIMIT {
                 self.output.extend([left, right]);
             }
@@ -484,9 +486,14 @@ impl Spu {
         voice.output
     }
 
-    /// The capture buffers record CD audio (silent for now) and voices 1 and 3.
-    fn record(&mut self, irq: &mut Irq) {
-        let samples = [0, 0, self.voices[1].output, self.voices[3].output];
+    /// The capture buffers record CD audio and voices 1 and 3.
+    fn record(&mut self, irq: &mut Irq, cd: [i16; 2]) {
+        let samples = [
+            i32::from(cd[0]),
+            i32::from(cd[1]),
+            self.voices[1].output,
+            self.voices[3].output,
+        ];
         let watch = self.register(TRANSFER_CONTROL) & 0x0C != 0;
         for (buffer, sample) in samples.into_iter().enumerate() {
             let address = buffer * 0x400 + self.capture;
@@ -498,7 +505,7 @@ impl Spu {
         self.capture = (self.capture + 2) % 0x400;
     }
 
-    fn sample(&mut self, irq: &mut Irq) -> [i16; 2] {
+    fn sample(&mut self, irq: &mut Irq, cd: [i16; 2]) -> [i16; 2] {
         self.apply_keys();
         self.update_noise();
         let control = self.control();
@@ -521,7 +528,17 @@ impl Spu {
                 }
             }
         }
-        self.record(irq);
+        for side in 0..2 {
+            let volume = i32::from(self.register(CD_VOLUME + 2 * side as u32) as i16);
+            let scaled = (i32::from(cd[side]) * volume) >> 15;
+            if control & CONTROL_CD != 0 {
+                dry[side] += scaled;
+                if control & CONTROL_CD_REVERB != 0 {
+                    send[side] += scaled;
+                }
+            }
+        }
+        self.record(irq, cd);
         let wet = self
             .reverb
             .tick(&mut self.ram, send, control & CONTROL_REVERB != 0);
