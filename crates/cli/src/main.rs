@@ -8,16 +8,18 @@ use std::process::ExitCode;
 use borrowdisc_core::exe::Exe;
 use borrowdisc_core::gpu::Frame;
 use borrowdisc_core::system::System;
-use borrowdisc_data::{BiosChoice, DataDir};
+use borrowdisc_data::{BiosChoice, DataDir, open_disc};
 
-const USAGE: &str = "usage: borrowdisc-cli [--bios FILE | --no-bios] [--exe FILE] [--steps COUNT] [--screenshot FILE.ppm]";
+const USAGE: &str = "usage: borrowdisc-cli [--bios FILE | --no-bios] [--exe FILE] [--disc FILE.cue] [--skip-intro] [--steps COUNT] [--screenshot FILE.ppm]";
 const DEFAULT_STEPS: u64 = 200_000_000;
 
 #[derive(Default)]
 struct Options {
     bios: Option<String>,
     no_bios: bool,
+    skip_intro: bool,
     exe: Option<String>,
+    disc: Option<String>,
     steps: Option<u64>,
     screenshot: Option<String>,
 }
@@ -29,10 +31,15 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             options.no_bios = true;
             continue;
         }
+        if flag == "--skip-intro" {
+            options.skip_intro = true;
+            continue;
+        }
         let value = args.next().ok_or(USAGE)?;
         match flag.as_str() {
             "--bios" => options.bios = Some(value),
             "--exe" => options.exe = Some(value),
+            "--disc" => options.disc = Some(value),
             "--screenshot" => options.screenshot = Some(value),
             "--steps" => options.steps = Some(value.parse().map_err(|_| USAGE)?),
             _ => return Err(USAGE.into()),
@@ -76,6 +83,10 @@ fn run(options: Options) -> Result<(), String> {
         Some(path) => System::with_bios(&read(path)?).map_err(|e| format!("{path}: {e:?}"))?,
         None => System::without_bios(),
     };
+    system.skip_intro = options.skip_intro;
+    if let Some(path) = &options.disc {
+        system.bus.cdrom.load(Some(open_disc(path.as_ref())?));
+    }
     let file = options.exe.as_deref().map(read).transpose()?;
     let mut exe = match &file {
         Some(file) => Some(Exe::parse(file).map_err(|e| format!("bad PS-EXE: {e:?}"))?),

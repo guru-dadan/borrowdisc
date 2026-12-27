@@ -28,6 +28,9 @@ pub enum LoadError {
 pub struct System {
     pub cpu: Cpu,
     pub bus: Bus,
+    /// Return from the BIOS shell at once, so that the kernel boots the disc
+    /// without the intro. The intro needs the GTE.
+    pub skip_intro: bool,
     /// Text printed through the BIOS `putchar` and `puts` calls.
     tty: Vec<u8>,
 }
@@ -42,6 +45,7 @@ impl System {
         Ok(Self {
             cpu: Cpu::new(),
             bus,
+            skip_intro: false,
             tty: Vec::new(),
         })
     }
@@ -60,6 +64,7 @@ impl System {
         Self {
             cpu,
             bus,
+            skip_intro: false,
             tty: Vec::new(),
         }
     }
@@ -94,6 +99,9 @@ impl System {
 
     /// Executes one instruction.
     pub fn step(&mut self) -> Result<(), Unimplemented> {
+        if self.skip_intro && self.at_shell_entry() {
+            self.cpu.jump_to(self.cpu.reg(31));
+        }
         self.watch_tty();
         self.cpu.step(&mut self.bus)?;
         self.bus.tick(CYCLES_PER_INSTRUCTION);

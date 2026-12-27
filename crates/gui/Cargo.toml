@@ -11,6 +11,7 @@ publish.workspace = true
 borrowdisc-core = { path = "../core" }
 borrowdisc-data = { path = "../data" }
 eframe = "0.38.1"
+rfd = "0.18.0"
 
 [lints]
 workspace = true

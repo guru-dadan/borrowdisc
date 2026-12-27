@@ -57,14 +57,16 @@ Status: logo boot SCPH-1001 sudah tampil. Perbandingan dengan gambar referensi p
 
 ## Fase 4: CD-ROM dan tutup disc (fitur utama)
 
-- [ ] Parser BIN/CUE, multi-track
-- [ ] Controller CD-ROM: perintah, FIFO respons, interrupt, timing seek dan baca
-- [ ] State machine drive: `Tertutup+ada disc`, `Terbuka`, `Tertutup+kosong`, `Spin-up`
-- [ ] Aksi pengguna: **buka tutup**, **pilih disc**, **tutup**
-- [ ] Bit status ShellOpen dan respons error saat tutup terbuka, termasuk saat sedang membaca
-- [ ] Tombol dan hotkey di GUI, indikator status tutup
+- [x] Parser BIN/CUE, multi-track (juga `.iso`)
+- [x] Controller CD-ROM: perintah, FIFO respons, interrupt, timing seek dan baca (timing seek dan spin-up masih perkiraan; audio menyusul di Fase 5)
+- [x] State machine drive: `Tertutup+ada disc`, `Terbuka`, `Tertutup+kosong`, `Spin-up`
+- [x] Aksi pengguna: **buka tutup**, **pilih disc**, **tutup**
+- [x] Bit status ShellOpen dan respons error saat tutup terbuka, termasuk saat sedang membaca
+- [x] Tombol dan hotkey (L) di GUI, indikator status tutup
 
 **Selesai kalau:** test `cdrom/disc-swap` lulus, dan game multi-disc bisa diganti discnya di tengah permainan.
+
+Status: perilaku tutup diuji dengan unit test, dan BIOS SCPH-1001 bisa mem-boot disc uji buatan sendiri. Kriteria selesai belum terpenuhi: `cdrom/disc-swap` belum dijalankan, dan game membutuhkan GTE serta controller (Fase 3). Sampai GTE ada, intro BIOS untuk disc dilewati.
 
 ## Fase 5: Audio dan video
 

@@ -2,6 +2,7 @@
 //!
 //! Source: <https://psx-spx.consoledev.net/memorymap/>
 
+use crate::cdrom::Cdrom;
 use crate::dma::{self, Dma};
 use crate::gpu::Gpu;
 use crate::irq::{self, Irq};
@@ -22,6 +23,8 @@ const TIMER_START: u32 = IO_BASE + 0x100;
 const TIMER_END: u32 = IO_BASE + 0x130;
 const GP0: u32 = IO_BASE + 0x810;
 const GP1: u32 = IO_BASE + 0x814;
+const CDROM_START: u32 = IO_BASE + 0x800;
+const CDROM_END: u32 = IO_BASE + 0x804;
 const SPU_CONTROL: u32 = IO_BASE + 0xDAA;
 const SPU_STATUS: u32 = IO_BASE + 0xDAE;
 /// Longest linked list followed, so that a looping list cannot hang.
@@ -50,6 +53,7 @@ pub struct Bus {
     cache_control: u32,
     pub irq: Irq,
     pub gpu: Gpu,
+    pub cdrom: Cdrom,
     timers: Timers,
     dma: Dma,
 }
@@ -93,6 +97,7 @@ impl Bus {
             cache_control: 0,
             irq: Irq::default(),
             gpu: Gpu::default(),
+            cdrom: Cdrom::default(),
             timers: Timers::default(),
             dma: Dma::default(),
         }
@@ -115,6 +120,7 @@ impl Bus {
     pub fn tick(&mut self, cycles: u32) {
         let video = self.gpu.tick(cycles, &mut self.irq);
         self.timers.tick(cycles, video, &mut self.irq);
+        self.cdrom.tick(cycles, &mut self.irq);
     }
 
     /// Reads a naturally aligned value.
@@ -168,6 +174,9 @@ impl Bus {
     }
 
     fn read_io(&mut self, physical: u32, width: Width) -> u32 {
+        if (CDROM_START..CDROM_END).contains(&physical) {
+            return self.read_cdrom(physical - CDROM_START, width);
+        }
         let shift = 8 * (physical & 3);
         match physical & !3 {
             I_STAT => u32::from(self.irq.status) >> shift,
@@ -187,7 +196,21 @@ impl Bus {
         }
     }
 
+    /// The drive has byte registers. A wider read of the data port takes several
+    /// bytes from the FIFO.
+    fn read_cdrom(&mut self, port: u32, width: Width) -> u32 {
+        (0..width as u32).fold(0, |value, index| {
+            let port = if port == 2 { 2 } else { port + index };
+            value | u32::from(self.cdrom.read(port)) << (8 * index)
+        })
+    }
+
     fn write_io(&mut self, physical: u32, width: Width, value: u32) {
+        if (CDROM_START..CDROM_END).contains(&physical) {
+            let port = physical - CDROM_START;
+            self.cdrom.write(port, value as u8, &mut self.irq);
+            return;
+        }
         let shift = 8 * (physical & 3);
         match physical & !3 {
             I_STAT if shift == 0 => self.irq.acknowledge(value as u16),
@@ -214,6 +237,7 @@ impl Bus {
         while let Some(n) = self.dma.ready() {
             match n {
                 dma::GPU => self.dma_gpu(),
+                dma::CDROM => self.dma_cdrom(),
                 dma::OTC => self.dma_ordering_table(),
                 // The other devices are not emulated: the data is dropped.
                 _ => {}
@@ -264,6 +288,16 @@ impl Bus {
         }
         if channel.sync_mode() != 0 {
             self.dma.channels[dma::GPU].madr = address & 0x00FF_FFFF;
+        }
+    }
+
+    fn dma_cdrom(&mut self) {
+        let channel = self.dma.channels[dma::CDROM];
+        let mut address = channel.madr;
+        for _ in 0..channel.words() {
+            let word = std::array::from_fn(|_| self.cdrom.read_data());
+            self.set_ram_word(address, u32::from_le_bytes(word));
+            address = address.wrapping_add(channel.step());
         }
     }
 

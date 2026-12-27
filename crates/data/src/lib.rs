@@ -3,6 +3,12 @@
 //! Everything that belongs to the user (settings, BIOS images, saves) lives
 //! there, never next to the program or in the repository.
 
+mod image;
+mod location;
+
+pub use image::open_disc;
+pub use location::{choose_folder, data_folder_in, needs_choice, suggested_folder};
+
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -43,16 +49,6 @@ pub enum BiosChoice {
 }
 
 impl DataDir {
-    /// `$BORROWDISC_HOME`, else `BorrowDisc` in the user's documents (or home)
-    /// folder. `None` if the system reports neither.
-    pub fn default_location() -> Option<Self> {
-        if let Some(path) = std::env::var_os(HOME_VARIABLE).filter(|v| !v.is_empty()) {
-            return Some(Self::at(path));
-        }
-        let parent = dirs::document_dir().or_else(dirs::home_dir)?;
-        Some(Self::at(parent.join("BorrowDisc")))
-    }
-
     pub fn at(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
     }

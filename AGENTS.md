@@ -6,7 +6,7 @@ Pengetahuan umum untuk siapa pun (manusia atau agen AI) yang mengerjakan repo in
 
 BorrowDisc: emulator PS1 dengan Rust, lisensi GPL-3.0. Fitur pembeda: kontrol tutup disc seperti konsol asli (buka, ganti disc, tutup) kapan saja saat berjalan.
 
-Status: Fase 2, BIOS SCPH-1001 sudah boot sampai logo di jendela, tetapi belum diuji dengan test ROM. Urutan kerja ada di [ROADMAP.md](ROADMAP.md).
+Status: Fase 4 sebagian. CD-ROM dan tutup disc sudah ada, BIOS SCPH-1001 bisa mem-boot disc uji, tetapi game belum bisa dimainkan karena GTE dan controller (Fase 3) belum ada. Belum diuji dengan test ROM. Urutan kerja ada di [ROADMAP.md](ROADMAP.md).
 
 ## Struktur rencana
 
@@ -70,7 +70,7 @@ Perilaku yang ditiru, **cocokkan dengan psx-spx dan test sebelum dianggap benar*
 
 ## Folder data pengguna
 
-Semua milik pengguna ada di `Documents/BorrowDisc` (bisa dipindah lewat variabel `BORROWDISC_HOME`), bukan di repo atau folder program:
+Semua milik pengguna ada di satu folder data, bukan di repo atau folder program. Saat pertama dibuka, GUI menanyakan lokasinya (saran: `Documents/BorrowDisc`) dan menyimpan pilihan itu di `BorrowDisc/location.txt` dalam folder konfigurasi sistem. Variabel `BORROWDISC_HOME` mengalahkan pilihan tersebut. Isinya:
 
 ```
 BorrowDisc/
@@ -95,6 +95,7 @@ File yang sudah ada tidak boleh ditimpa saat folder disiapkan. Path diurus `crat
 
 ## Rilis
 
+- GUI mengecek rilis terbaru lewat `curl` (`crates/gui/src/update.rs`) dan mengunduh `BorrowDisc-Setup-x.y.z.exe`. Nama file installer dan format tag `vx.y.z` jangan diubah tanpa mengubah kode itu.
 - Versi ada di `[workspace.package]` pada `Cargo.toml`, dimulai dari 0.0.1.
 - Rilis dibuat manual: GitHub > Actions > **Release** > **Run workflow** (branch `main`).
 - Hasil rilis: installer `BorrowDisc-Setup-x.y.z.exe` (script `installer/borrowdisc.iss`, Inno Setup). Mulai rilis kedua ada juga `BorrowDisc-Update-x.y.z.zip` untuk diekstrak menimpa instalasi di `%LOCALAPPDATA%\Programs\BorrowDisc`.

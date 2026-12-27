@@ -4,6 +4,7 @@
 
 pub const VBLANK: u16 = 1 << 0;
 pub const GPU: u16 = 1 << 1;
+pub const CDROM: u16 = 1 << 2;
 pub const DMA: u16 = 1 << 3;
 pub const TIMER0: u16 = 1 << 4;
 const ALL: u16 = 0x07FF;
