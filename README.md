@@ -17,8 +17,9 @@ the newer installer, or close BorrowDisc and extract
 `BorrowDisc-Update-x.y.z.zip` into `%LOCALAPPDATA%\Programs\BorrowDisc`.
 
 BorrowDisc checks GitHub for a newer release when it starts, and when you
-click **Check for updates**. On Windows the **Update** button downloads the
-installer and starts it; nothing is installed without that click.
+click **Check for updates**. The **Update** button downloads the new version: on Windows it starts the
+installer, on Linux and macOS it replaces the program files and restarts.
+Nothing is installed without that click. Linux needs `curl`.
 
 ## Games and BIOS
 

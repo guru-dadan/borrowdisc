@@ -1,8 +1,22 @@
 name: Release
 
-# Manual only: Actions tab > Release > Run workflow.
+# Manual only: Actions tab > Release > Run workflow, then tick the systems to
+# build. A version is released once: systems left out need a higher version.
 on:
   workflow_dispatch:
+    inputs:
+      windows:
+        description: Windows (installer and update ZIP)
+        type: boolean
+        default: true
+      linux:
+        description: Linux x86_64 (archive, untested)
+        type: boolean
+        default: false
+      macos:
+        description: macOS Apple Silicon (archive, untested)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,6 +33,11 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       previous: ${{ steps.version.outputs.previous }}
     steps:
+      - name: At least one system
+        if: ${{ !inputs.windows && !inputs.linux && !inputs.macos }}
+        run: |
+          echo "Tick at least one system to build."
+          exit 1
       - name: Only from main
         if: github.ref != 'refs/heads/main'
         run: |
@@ -38,11 +57,10 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
 
-  build:
+  windows:
     needs: check-version
+    if: ${{ inputs.windows }}
     runs-on: windows-latest
-    permissions:
-      contents: write
     env:
       VERSION: ${{ needs.check-version.outputs.version }}
       PREVIOUS: ${{ needs.check-version.outputs.previous }}
@@ -75,18 +93,95 @@ jobs:
         shell: pwsh
         run: |
           Compress-Archive -DestinationPath "dist/BorrowDisc-Update-$env:VERSION.zip" -Path target/release/borrowdisc-gui.exe, target/release/borrowdisc-cli.exe, LICENSE, README.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/*
+          retention-days: 1
+
+  # Plain archives of the two programs: no installer for these yet.
+  linux:
+    needs: check-version
+    if: ${{ inputs.linux }}
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.check-version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      - run: rustup default stable
+      - run: cargo test --workspace --locked
+      - run: cargo build --workspace --release --locked
+      - name: Pack
+        run: |
+          mkdir dist
+          cp target/release/borrowdisc-gui target/release/borrowdisc-cli LICENSE README.md dist/
+          tar -C dist -czf "BorrowDisc-$VERSION-linux-x86_64.tar.gz" .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: BorrowDisc-*.tar.gz
+          retention-days: 1
+
+  macos:
+    needs: check-version
+    if: ${{ inputs.macos }}
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.check-version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      - run: rustup default stable
+      - run: cargo test --workspace --locked
+      - run: cargo build --workspace --release --locked
+      - name: Pack
+        run: |
+          mkdir dist
+          cp target/release/borrowdisc-gui target/release/borrowdisc-cli LICENSE README.md dist/
+          tar -C dist -czf "BorrowDisc-$VERSION-macos-arm64.tar.gz" .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: BorrowDisc-*.tar.gz
+          retention-days: 1
+
+  # Publishes only if every ticked system was built.
+  publish:
+    needs: [check-version, windows, linux, macos]
+    if: ${{ !cancelled() && !failure() && needs.check-version.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check-version.outputs.version }}
+      PREVIOUS: ${{ needs.check-version.outputs.previous }}
+      WINDOWS: ${{ inputs.windows }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
       - name: Publish the release
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         # Creating the release also creates the v-tag that blocks a rebuild.
         run: |
-          notes="New install: run BorrowDisc-Setup-$VERSION.exe."
-          if [[ -n "$PREVIOUS" ]]; then
-            notes+=$'\n\n'"Update from an older version: close BorrowDisc and extract BorrowDisc-Update-$VERSION.zip into %LOCALAPPDATA%\\Programs\\BorrowDisc, replacing the files. Running the new installer works too."
+          notes="BorrowDisc $VERSION."
+          latest=()
+          if [[ "$WINDOWS" == true ]]; then
+            notes+=$'\n\n'"Windows, new install: run BorrowDisc-Setup-$VERSION.exe."
+            if [[ -n "$PREVIOUS" ]]; then
+              notes+=$'\n\n'"Windows, update: close BorrowDisc and extract BorrowDisc-Update-$VERSION.zip into %LOCALAPPDATA%\\Programs\\BorrowDisc, replacing the files. Running the new installer works too."
+            fi
+          else
+            # The Windows app offers whatever is "latest" as an update.
+            latest=(--latest=false)
           fi
           gh release create "v$VERSION" dist/* \
             --target "$GITHUB_SHA" \
             --title "BorrowDisc $VERSION" \
             --notes "$notes" \
-            --generate-notes
+            --generate-notes \
+            "${latest[@]}"

@@ -1,4 +1,5 @@
-//! Looks for a newer release on GitHub and, when asked, runs its installer.
+//! Looks for a newer release on GitHub and, when asked, installs it: on
+//! Windows with its installer, elsewhere by replacing the program files.
 //!
 //! Requests go through `curl`, which Windows ships, so no HTTP library is
 //! needed.
@@ -10,6 +11,8 @@ use std::thread;
 
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const RELEASES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases");
+/// What an archive holds, besides the folder itself.
+const PROGRAM_FILES: [&str; 4] = ["borrowdisc-gui", "borrowdisc-cli", "LICENSE", "README.md"];
 
 pub enum State {
     Idle,
@@ -43,18 +46,25 @@ impl Updater {
     }
 
     pub fn download(&mut self, version: String) {
-        if !cfg!(windows) {
+        let platform = archive_platform();
+        if !cfg!(windows) && platform.is_none() {
             let page = format!("Download version {version} from {RELEASES}");
             self.state = State::Message(page);
             return;
         }
         let (send, reply) = mpsc::channel();
-        thread::spawn(move || drop(send.send(download_installer(&version))));
+        thread::spawn(move || {
+            let program = match platform {
+                Some(platform) => update_in_place(&version, platform),
+                None => download_installer(&version),
+            };
+            drop(send.send(program));
+        });
         self.state = State::Downloading(reply);
     }
 
-    /// Takes in finished work. Returns true once the installer has started, so
-    /// that the program can close.
+    /// Takes in finished work. Returns true once the installer or the new
+    /// program has started, so that this one can close.
     pub fn poll(&mut self) -> bool {
         match &self.state {
             State::Checking { reply, asked } => {
@@ -79,8 +89,8 @@ impl Updater {
                 let Some(answer) = received(reply) else {
                     return false;
                 };
-                let started = answer.and_then(|installer| {
-                    Command::new(installer)
+                let started = answer.and_then(|program| {
+                    Command::new(program)
                         .spawn()
                         .map_err(|error| error.to_string())
                 });
@@ -174,6 +184,52 @@ fn download_installer(version: &str) -> Result<PathBuf, String> {
     Ok(target)
 }
 
+/// The archive name part for systems that update by replacing their files.
+fn archive_platform() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => Some("linux-x86_64"),
+        ("macos", "aarch64") => Some("macos-arm64"),
+        _ => None,
+    }
+}
+
+/// Downloads the archive next to the program and unpacks it over the old files.
+/// Returns the new program.
+fn update_in_place(version: &str, platform: &str) -> Result<PathBuf, String> {
+    let program = std::env::current_exe().map_err(|error| error.to_string())?;
+    let folder = program.parent().ok_or("cannot find the program folder")?;
+    let name = format!("BorrowDisc-{version}-{platform}.tar.gz");
+    // A new folder of our own: nobody else can have put files in it.
+    let staging = folder.join(format!(".update-{}", std::process::id()));
+    std::fs::create_dir(&staging)
+        .map_err(|error| format!("cannot write to {}: {error}", folder.display()))?;
+    let archive = staging.join(&name);
+    let mut command = curl();
+    command.args(["--location", "--max-time", "600", "--output"]);
+    command.arg(&archive);
+    command.arg(format!("{RELEASES}/download/v{version}/{name}"));
+    let result = run(&mut command).and_then(|_| unpack_over(&archive, &staging, folder));
+    // Leftovers are harmless, so a failure to remove them is not reported.
+    let _ = std::fs::remove_dir_all(&staging);
+    result.map(|()| folder.join(PROGRAM_FILES[0]))
+}
+
+fn unpack_over(archive: &Path, staging: &Path, folder: &Path) -> Result<(), String> {
+    let mut command = Command::new("tar");
+    command.arg("-xzf").arg(archive).arg("-C").arg(staging);
+    run(&mut command)?;
+    // Checked first, so that a bad archive changes nothing.
+    if let Some(missing) = PROGRAM_FILES.iter().find(|f| !staging.join(f).is_file()) {
+        return Err(format!("the archive has no {missing}"));
+    }
+    // A running program can be replaced by renaming over it.
+    for file in PROGRAM_FILES {
+        std::fs::rename(staging.join(file), folder.join(file))
+            .map_err(|error| format!("cannot replace {file}: {error}"))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,6 +241,29 @@ mod tests {
         // With no release, GitHub points at the empty list.
         assert_eq!(version_in("https://github.com/o/r/releases"), None);
         assert_eq!(version_in("https://x/releases/tag/v1.0.0/../evil"), None);
+    }
+
+    #[test]
+    fn an_archive_replaces_the_program_files() {
+        let root = std::env::temp_dir().join(format!("borrowdisc-update-{}", std::process::id()));
+        let [new, staging, folder] = ["new", "staging", "folder"].map(|name| root.join(name));
+        for path in [&new, &staging, &folder] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        for file in PROGRAM_FILES {
+            std::fs::write(new.join(file), "new").unwrap();
+            std::fs::write(folder.join(file), "old").unwrap();
+        }
+        let archive = root.join("release.tar.gz");
+        let mut pack = Command::new("tar");
+        pack.arg("-czf").arg(&archive).arg("-C").arg(&new).arg(".");
+        run(&mut pack).unwrap();
+
+        unpack_over(&archive, &staging, &folder).unwrap();
+        for file in PROGRAM_FILES {
+            assert_eq!(std::fs::read_to_string(folder.join(file)).unwrap(), "new");
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

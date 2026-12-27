@@ -315,14 +315,14 @@ impl App {
             update::State::Checking { .. } => "Checking for updates…".to_owned(),
             update::State::Message(message) => message.clone(),
             update::State::Available(version) => format!("Version {version} is available."),
-            update::State::Downloading(_) => "Downloading the installer…".to_owned(),
+            update::State::Downloading(_) => "Downloading the new version…".to_owned(),
         };
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(text).size(16.0));
             if let update::State::Available(version) = &self.updater.state {
                 let button = view::button("Update", view::ORANGE, view::INK);
-                let hint = "Downloads the installer, starts it and closes BorrowDisc.";
+                let hint = "Downloads the new version, installs it and restarts BorrowDisc.";
                 if ui.add(button).on_hover_text(hint).clicked() {
                     actions.push(Action::Update(version.clone()));
                 }

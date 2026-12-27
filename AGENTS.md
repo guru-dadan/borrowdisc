@@ -95,9 +95,9 @@ File yang sudah ada tidak boleh ditimpa saat folder disiapkan. Path diurus `crat
 
 ## Rilis
 
-- GUI mengecek rilis terbaru lewat `curl` (`crates/gui/src/update.rs`) dan mengunduh `BorrowDisc-Setup-x.y.z.exe`. Nama file installer dan format tag `vx.y.z` jangan diubah tanpa mengubah kode itu.
+- GUI mengecek rilis terbaru lewat `curl` (`crates/gui/src/update.rs`) dan memperbarui diri: Windows lewat `BorrowDisc-Setup-x.y.z.exe`, Linux dan macOS dengan menimpa file program dari arsip `.tar.gz` (butuh `curl` dan `tar`). Nama file rilis, isi arsip, dan format tag `vx.y.z` jangan diubah tanpa mengubah kode itu.
 - Versi ada di `[workspace.package]` pada `Cargo.toml`, dimulai dari 0.0.1.
-- Rilis dibuat manual: GitHub > Actions > **Release** > **Run workflow** (branch `main`).
+- Rilis dibuat manual: GitHub > Actions > **Release** > **Run workflow** (branch `main`), lalu centang sistem yang dibangun (default hanya Windows). Linux dan macOS hanya menghasilkan arsip `.tar.gz` dan belum diuji. Rilis tanpa Windows tidak ditandai `latest`, supaya aplikasi Windows tidak menawarkannya sebagai update.
 - Hasil rilis: installer `BorrowDisc-Setup-x.y.z.exe` (script `installer/borrowdisc.iss`, Inno Setup). Mulai rilis kedua ada juga `BorrowDisc-Update-x.y.z.zip` untuk diekstrak menimpa instalasi di `%LOCALAPPDATA%\Programs\BorrowDisc`.
 - `AppId` di script installer tidak boleh diganti, dan installer tidak boleh menyentuh `Documents/BorrowDisc`.
 - Workflow menolak versi yang tidak lebih tinggi dari tag `vx.y.z` yang sudah ada. Untuk rilis baru, naikkan versi, jalankan `cargo update --workspace`, commit, push, lalu klik.
