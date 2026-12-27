@@ -1,17 +1,25 @@
 //! Looks for a newer release on GitHub and, when asked, installs it in the way
-//! this copy was installed: the Windows installer, a new AppImage, a .deb
-//! package or a new macOS application.
+//! this copy was installed: new program files from the Windows ZIP, a new
+//! AppImage, a .deb package or a new macOS application. The Windows installer
+//! is only for a first install.
 //!
-//! Requests go through `curl`, which Windows ships, so no HTTP library is
-//! needed.
+//! Requests go through `curl` and ZIP files through `tar`, both of which
+//! Windows ships, so no extra library is needed.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
+use std::time::{Duration, Instant};
 
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const RELEASES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases");
+/// What the Windows update ZIP holds.
+const WINDOWS_FILES: [&str; 3] = ["borrowdisc.exe", "LICENSE", "README.md"];
+/// How long to wait for an antivirus or another program to let go of a file.
+const LOCK_WAIT: Duration = Duration::from_secs(60);
+/// Where the installer records itself. The GUID is the script's `AppId`.
+const UNINSTALL_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{9282969D-0BF3-445D-8663-2838852F4B54}_is1";
 /// Where the .deb package puts the program.
 const DEB_PROGRAM: &str = "/usr/bin/borrowdisc";
 /// The application folder in the macOS archive, and the program inside it.
@@ -98,7 +106,7 @@ impl Updater {
         let (send, reply) = mpsc::channel();
         thread::spawn(move || {
             let program = match install {
-                Install::Windows => download_installer(&version),
+                Install::Windows => update_windows(&version),
                 Install::AppImage(image) => update_app_image(&version, image),
                 Install::Deb => update_deb(&version),
                 Install::MacApp(app) => update_mac_app(&version, &app),
@@ -108,8 +116,8 @@ impl Updater {
         self.state = State::Downloading(reply);
     }
 
-    /// Takes in finished work. Returns true once the installer or the new
-    /// program has started, so that this one can close.
+    /// Takes in finished work. Returns true once the new program has started,
+    /// so that this one can close.
     pub fn poll(&mut self) -> bool {
         match &self.state {
             State::Checking { reply, asked } => {
@@ -134,18 +142,17 @@ impl Updater {
                 let Some(answer) = received(reply) else {
                     return false;
                 };
-                let started = answer.and_then(|program| {
-                    Command::new(program)
-                        .spawn()
-                        .map_err(|error| error.to_string())
-                });
-                match started {
-                    Ok(_) => true,
-                    Err(error) => {
-                        self.state = State::Message(format!("Cannot update: {error}"));
-                        false
-                    }
-                }
+                let message = match answer {
+                    Ok(program) => match Command::new(program).spawn() {
+                        Ok(_) => return true,
+                        Err(error) => format!(
+                            "The update is installed but did not start, open BorrowDisc again: {error}"
+                        ),
+                    },
+                    Err(error) => format!("Cannot update: {error}"),
+                };
+                self.state = State::Message(message);
+                false
             }
             _ => false,
         }
@@ -160,22 +167,29 @@ fn received<T>(reply: &Receiver<Result<T, String>>) -> Option<Result<T, String>>
     }
 }
 
-/// `curl`, limited to HTTPS and without a console window.
-fn curl() -> Command {
-    // The full path, so that no other `curl` is picked up.
+/// A program that comes with the system, without a console window.
+fn system_tool(name: &str) -> Command {
+    // On Windows the full path, so that no other program of that name is used.
     let program = std::env::var_os("SystemRoot").map_or_else(
-        || PathBuf::from("curl"),
-        |root| Path::new(&root).join("System32").join("curl.exe"),
+        || PathBuf::from(name),
+        |root| Path::new(&root).join("System32").join(name),
     );
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut command = Command::new(program);
-    command.args(["--silent", "--show-error", "--fail"]);
-    command.args(["--proto", "=https", "--proto-redir", "=https"]);
-    command.args(["--connect-timeout", "10"]);
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
     }
+    command
+}
+
+/// `curl`, limited to HTTPS.
+fn curl() -> Command {
+    let mut command = system_tool(if cfg!(windows) { "curl.exe" } else { "curl" });
+    command.args(["--silent", "--show-error", "--fail"]);
+    command.args(["--proto", "=https", "--proto-redir", "=https"]);
+    command.args(["--connect-timeout", "10"]);
     command
 }
 
@@ -224,14 +238,162 @@ fn fetch(version: &str, name: &str, target: &Path) -> Result<(), String> {
     run(&mut command).map(drop)
 }
 
-fn download_installer(version: &str) -> Result<PathBuf, String> {
-    let name = format!("BorrowDisc-Setup-{version}.exe");
-    let target = std::env::temp_dir().join(&name);
-    // Downloaded under another name, so a partial file is never run.
-    let partial = target.with_extension("part");
-    fetch(version, &name, &partial)?;
-    std::fs::rename(&partial, &target).map_err(|error| error.to_string())?;
-    Ok(target)
+/// Unpacks the new program files over the installed ones.
+fn update_windows(version: &str) -> Result<PathBuf, String> {
+    let program = std::env::current_exe().map_err(|error| error.to_string())?;
+    let folder = program.parent().ok_or("cannot find the program folder")?;
+    if other_window_open() {
+        return Err("close the other BorrowDisc window, then check for updates again".to_owned());
+    }
+    let name = format!("BorrowDisc-Update-{version}.zip");
+    let staging = folder.join(format!(".update-{}", std::process::id()));
+    new_folder(&staging)?;
+    let archive = staging.join(&name);
+    let result = fetch(version, &name, &archive).and_then(|()| {
+        unzip(&archive, &staging)?;
+        replace_files(&staging, folder, &WINDOWS_FILES, LOCK_WAIT)
+    });
+    let _ = std::fs::remove_dir_all(&staging);
+    result.map(|()| folder.join(WINDOWS_FILES[0]))
+}
+
+/// Whether another BorrowDisc is running.
+fn other_window_open() -> bool {
+    let mut command = system_tool("tasklist.exe");
+    command.args(["/FI", "IMAGENAME eq borrowdisc.exe", "/FO", "CSV", "/NH"]);
+    run(&mut command).is_ok_and(|list| lists_another(&list, std::process::id()))
+}
+
+/// Reads `tasklist` lines such as `"borrowdisc.exe","1234",...`.
+fn lists_another(list: &str, own: u32) -> bool {
+    list.lines()
+        .filter_map(|line| line.split("\",\"").nth(1)?.parse::<u32>().ok())
+        .any(|id| id != own)
+}
+
+/// Renames a file, trying again while something else holds it.
+fn rename_when_free(from: &Path, to: &Path, deadline: Instant) -> std::io::Result<()> {
+    loop {
+        match std::fs::rename(from, to) {
+            Err(error)
+                if error.kind() != std::io::ErrorKind::NotFound && Instant::now() < deadline =>
+            {
+                thread::sleep(Duration::from_millis(250));
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Windows' `tar` reads ZIP files.
+fn unzip(archive: &Path, into: &Path) -> Result<(), String> {
+    let mut command = system_tool("tar.exe");
+    command.arg("-xf").arg(archive).arg("-C").arg(into);
+    run(&mut command).map(drop)
+}
+
+/// The name a replaced file keeps until the next start.
+fn old_name(file: &Path) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(".old");
+    name.into()
+}
+
+/// Moves new files over old ones. Windows cannot overwrite a running program
+/// but can rename it, so every old file is renamed out of the way first. A file
+/// held by another program is waited for, up to `patience` for all of them.
+fn replace_files(from: &Path, to: &Path, files: &[&str], patience: Duration) -> Result<(), String> {
+    let deadline = Instant::now() + patience;
+    // Checked first, so that a bad archive changes nothing.
+    if let Some(missing) = files.iter().find(|file| !from.join(file).is_file()) {
+        return Err(format!("the archive has no {missing}"));
+    }
+    for (done, file) in files.iter().enumerate() {
+        let target = to.join(file);
+        let old = old_name(&target);
+        let _ = std::fs::remove_file(&old);
+        let moved = if target.exists() {
+            rename_when_free(&target, &old, deadline)
+        } else {
+            Ok(())
+        }
+        .and_then(|()| rename_when_free(&from.join(file), &target, deadline));
+        if let Err(error) = moved {
+            // Put the old files back.
+            for earlier in &files[..=done] {
+                let target = to.join(earlier);
+                let _ = std::fs::rename(old_name(&target), target);
+            }
+            return Err(format!(
+                "cannot replace {file}, close the program using it: {error}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Removes what an earlier update left in the program folder.
+fn remove_leftovers(folder: &Path) {
+    for file in WINDOWS_FILES {
+        let _ = std::fs::remove_file(old_name(&folder.join(file)));
+    }
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(".update-") {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Makes the list of installed apps show the running version, which an update
+/// changes without the installer.
+fn record_version(folder: &Path) {
+    let mut query = system_tool("reg.exe");
+    query.args(["query", UNINSTALL_KEY, "/v", "InstallLocation"]);
+    let installed_here = run(&mut query).is_ok_and(|output| {
+        let folder = folder.display().to_string().to_lowercase();
+        output.lines().any(|line| {
+            line.trim_end()
+                .trim_end_matches('\\')
+                .to_lowercase()
+                .ends_with(&folder)
+        })
+    });
+    if installed_here {
+        let mut add = system_tool("reg.exe");
+        add.args([
+            "add",
+            UNINSTALL_KEY,
+            "/v",
+            "DisplayVersion",
+            "/d",
+            CURRENT,
+            "/f",
+        ]);
+        // Only cosmetic, so a failure is not reported.
+        let _ = run(&mut add);
+    }
+}
+
+/// Finishes an earlier update. Called at every start; does nothing elsewhere.
+pub fn clean_up() {
+    if !cfg!(windows) {
+        return;
+    }
+    thread::spawn(|| {
+        let program = std::env::current_exe().ok();
+        if let Some(folder) = program.as_deref().and_then(Path::parent) {
+            // The old program may still be closing after an update.
+            record_version(folder);
+            // The old program may still be closing, or being scanned.
+            for _ in 0..3 {
+                thread::sleep(Duration::from_secs(5));
+                remove_leftovers(folder);
+            }
+        }
+    });
 }
 
 /// Replaces the running AppImage file with the new one.
@@ -351,6 +513,113 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&program).unwrap(), "new");
         assert_eq!(app_folder(&program), Some(app));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A running program in the folder is replaced, as during an update.
+    #[cfg(windows)]
+    #[test]
+    fn a_zip_replaces_a_running_program() {
+        let root = std::env::temp_dir().join(format!("borrowdisc-zip-{}", std::process::id()));
+        let [new, staging, folder] = ["new", "staging", "folder"].map(|name| root.join(name));
+        for path in [&new, &staging, &folder] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        for file in WINDOWS_FILES {
+            std::fs::write(new.join(file), "new").unwrap();
+        }
+        let ping = std::env::var("SystemRoot").unwrap() + r"\System32\ping.exe";
+        std::fs::copy(ping, folder.join("borrowdisc.exe")).unwrap();
+        let mut running = Command::new(folder.join("borrowdisc.exe"))
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let archive = root.join("update.zip");
+        let mut pack = system_tool("tar.exe");
+        pack.arg("-a").arg("-cf").arg(&archive).arg("-C").arg(&new);
+        run(pack.args(WINDOWS_FILES)).unwrap();
+
+        unzip(&archive, &staging).unwrap();
+        replace_files(&staging, &folder, &WINDOWS_FILES, LOCK_WAIT).unwrap();
+        for file in WINDOWS_FILES {
+            assert_eq!(std::fs::read_to_string(folder.join(file)).unwrap(), "new");
+        }
+        assert!(running.try_wait().unwrap().is_none(), "the program stopped");
+
+        running.kill().unwrap();
+        running.wait().unwrap();
+        remove_leftovers(&folder);
+        assert!(!old_name(&folder.join("borrowdisc.exe")).exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_bad_archive_changes_nothing() {
+        let root = std::env::temp_dir().join(format!("borrowdisc-bad-{}", std::process::id()));
+        let [new, folder] = ["new", "folder"].map(|name| root.join(name));
+        for path in [&new, &folder] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        std::fs::write(new.join("borrowdisc.exe"), "new").unwrap();
+        std::fs::write(folder.join("borrowdisc.exe"), "old").unwrap();
+
+        assert!(replace_files(&new, &folder, &WINDOWS_FILES, Duration::ZERO).is_err());
+        let program = std::fs::read_to_string(folder.join("borrowdisc.exe")).unwrap();
+        assert_eq!(program, "old");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A file that another program holds, as an antivirus does while scanning.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_file_is_waited_for() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = std::env::temp_dir().join(format!("borrowdisc-held-{}", std::process::id()));
+        let [new, folder] = ["new", "folder"].map(|name| root.join(name));
+        for (path, content) in [(&new, "new"), (&folder, "old")] {
+            std::fs::create_dir_all(path).unwrap();
+            for file in WINDOWS_FILES {
+                std::fs::write(path.join(file), content).unwrap();
+            }
+        }
+        let read = |file| std::fs::read_to_string(folder.join(file)).unwrap();
+        // The last file, so that the others are already moved when it fails.
+        let hold = || {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(folder.join("README.md"))
+                .unwrap()
+        };
+
+        let held = hold();
+        let wait = Duration::from_millis(500);
+        assert!(replace_files(&new, &folder, &WINDOWS_FILES, wait).is_err());
+        drop(held);
+        assert!(WINDOWS_FILES.iter().all(|file| read(file) == "old"));
+
+        // The failed attempt used up some of the new files.
+        for file in WINDOWS_FILES {
+            std::fs::write(new.join(file), "new").unwrap();
+        }
+        let held = hold();
+        let release = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(600));
+            drop(held);
+        });
+        replace_files(&new, &folder, &WINDOWS_FILES, Duration::from_secs(10)).unwrap();
+        release.join().unwrap();
+        assert!(WINDOWS_FILES.iter().all(|file| read(file) == "new"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn finds_another_window_in_the_task_list() {
+        let list = "\"borrowdisc.exe\",\"12\",\"Console\",\"1\",\"9 K\"\r\n";
+        assert!(!lists_another(list, 12));
+        assert!(lists_another(list, 13));
+        assert!(!lists_another("INFO: No tasks are running.\r\n", 13));
     }
 
     #[test]

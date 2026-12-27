@@ -532,6 +532,7 @@ fn main() -> ExitCode {
         viewport,
         ..Default::default()
     };
+    update::clean_up();
     let app = App::new();
     match eframe::run_native(
         "BorrowDisc",

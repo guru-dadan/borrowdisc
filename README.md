@@ -37,13 +37,13 @@ antivirus may warn about them or block them the first time.
 ## Update
 
 BorrowDisc checks GitHub for a newer release when it starts, and when you
-click **Check for updates**. The **Update** button downloads the new version
-and installs it: on Windows with the installer, for the `.deb` package after
-asking for your password, and for the AppImage and macOS by replacing the
-program. Nothing is installed without that click. Linux needs `curl`.
+click **Check for updates**. The **Update** button downloads the new version,
+replaces the program files and restarts BorrowDisc, without running an
+installer. The `.deb` package asks for your password. Nothing is changed
+without that click. Linux needs `curl`.
 
-On Windows you can also close BorrowDisc and extract
-`BorrowDisc-Update-x.y.z.zip` into `%LOCALAPPDATA%\Programs\BorrowDisc`.
+On Windows, close other BorrowDisc windows first. A file that an antivirus
+or another program is holding is waited for, for up to a minute.
 
 ## Games and BIOS
 

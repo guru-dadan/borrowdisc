@@ -10,6 +10,8 @@
 AppId={{9282969D-0BF3-445D-8663-2838852F4B54}
 AppName=BorrowDisc
 AppVersion={#AppVersion}
+; Without the version in the name: the app's own updates change the version.
+UninstallDisplayName=BorrowDisc
 AppPublisher=BorrowDisc project
 AppPublisherURL=https://github.com/guru-dadan/borrowdisc
 ; Installed per user, so updating needs no administrator rights.
@@ -44,6 +46,11 @@ Type: files; Name: "{app}\borrowdisc-cli.exe"
 Source: "..\target\release\borrowdisc.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+
+; Left behind if the app was closed right after updating itself.
+[UninstallDelete]
+Type: files; Name: "{app}\*.old"
+Type: filesandordirs; Name: "{app}\.update-*"
 
 [Icons]
 Name: "{autoprograms}\BorrowDisc"; Filename: "{app}\borrowdisc.exe"

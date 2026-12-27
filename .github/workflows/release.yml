@@ -63,7 +63,6 @@ jobs:
     runs-on: windows-latest
     env:
       VERSION: ${{ needs.check-version.outputs.version }}
-      PREVIOUS: ${{ needs.check-version.outputs.previous }}
       # Link the C runtime statically so players need no extra install.
       RUSTFLAGS: -C target-feature=+crt-static
     steps:
@@ -87,9 +86,9 @@ jobs:
           if (-not $iscc) { throw "Inno Setup is not available" }
           & $iscc "/DAppVersion=$env:VERSION" installer\borrowdisc.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      # For existing installs: unpack over the program folder.
+      # What the app's Update button unpacks over the program folder. Its name
+      # and contents must match crates/gui/src/update.rs.
       - name: Build the update package
-        if: env.PREVIOUS != ''
         shell: pwsh
         run: |
           Compress-Archive -DestinationPath "dist/BorrowDisc-Update-$env:VERSION.zip" -Path target/release/borrowdisc.exe, LICENSE, README.md
@@ -186,12 +185,7 @@ jobs:
           latest=()
           if [[ "$WINDOWS" == true ]]; then
             notes+=$'\n\n'"Windows, new install: run BorrowDisc-Setup-$VERSION.exe."
-            if [[ -n "$PREVIOUS" ]]; then
-              notes+=$'\n\n'"Windows, update: close BorrowDisc and extract BorrowDisc-Update-$VERSION.zip into %LOCALAPPDATA%\\Programs\\BorrowDisc, replacing the files. Running the new installer works too."
-            fi
-            if [[ "$PREVIOUS" == 0.0.1 ]]; then
-              notes+=$'\n\n'"Coming from 0.0.1: use the installer or the Update button, not the ZIP."
-            fi
+            notes+=$'\n\n'"Windows, update: the Update button uses BorrowDisc-Update-$VERSION.zip."
           else
             # The Windows app offers whatever is "latest" as an update.
             latest=(--latest=false)
@@ -201,9 +195,6 @@ jobs:
           fi
           if [[ "$MACOS" == true ]]; then
             notes+=$'\n\n'"macOS, install: BorrowDisc-$VERSION-macos.dmg. Update: the Update button uses BorrowDisc-Update-$VERSION-macos.tar.gz."
-          fi
-          if [[ "$PREVIOUS" == 0.0.1 ]]; then
-            notes+=$'\n\n'"Linux and macOS 0.0.1 cannot update itself to this version: download it once by hand."
           fi
           gh release create "v$VERSION" dist/* \
             --target "$GITHUB_SHA" \
