@@ -1,5 +1,7 @@
 [workspace]
 resolver = "3"
+# What a plain `cargo run` starts. Use `--workspace` to build or test everything.
+default-members = ["crates/gui"]
 members = ["crates/core", "crates/cli", "crates/data", "crates/gui"]
 
 [workspace.package]
@@ -8,6 +10,10 @@ edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/guru-dadan/borrowdisc"
 publish = false
+
+# Unoptimised emulation is too slow to use, even while developing.
+[profile.dev.package.borrowdisc-core]
+opt-level = 3
 
 [workspace.lints.rust]
 unsafe_code = "warn"

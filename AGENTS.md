@@ -34,8 +34,10 @@ cargo build
 cargo test --workspace
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo run --release -p borrowdisc-gui
+cargo run --release
 ```
+
+`cargo run` menjalankan GUI. CLI: `cargo run --release -p borrowdisc-cli`.
 
 Emulator hampir selalu perlu `--release` agar kecepatannya layak.
 

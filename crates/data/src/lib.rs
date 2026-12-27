@@ -65,6 +65,29 @@ impl DataDir {
         self.root.join("bios")
     }
 
+    pub fn games_dir(&self) -> PathBuf {
+        self.root.join("games")
+    }
+
+    /// File names of the disc images in the games folder, sorted. A `.cue`
+    /// stands for its tracks, so `.bin` files are not listed.
+    pub fn games(&self) -> io::Result<Vec<String>> {
+        let mut names = Vec::new();
+        for entry in fs::read_dir(self.games_dir())? {
+            let path = entry?.path();
+            let disc = path.extension().is_some_and(|extension| {
+                ["cue", "iso", "chd"]
+                    .iter()
+                    .any(|known| extension.eq_ignore_ascii_case(known))
+            });
+            if let Some(name) = path.file_name().filter(|_| disc && path.is_file()) {
+                names.push(name.to_string_lossy().into_owned());
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
     /// Creates any missing folder and the settings file. Existing files are
     /// left alone.
     pub fn create(&self) -> io::Result<()> {
@@ -153,6 +176,15 @@ mod tests {
         fs::write(&settings, "bios = mine.bin\n").unwrap();
         temp.0.create().unwrap();
         assert_eq!(fs::read_to_string(settings).unwrap(), "bios = mine.bin\n");
+    }
+
+    #[test]
+    fn games_lists_disc_images_only() {
+        let temp = Temp::new("games");
+        for name in ["b.CUE", "b.bin", "a.iso", "notes.txt"] {
+            fs::write(temp.0.games_dir().join(name), "").unwrap();
+        }
+        assert_eq!(temp.0.games().unwrap(), ["a.iso", "b.CUE"]);
     }
 
     #[test]
