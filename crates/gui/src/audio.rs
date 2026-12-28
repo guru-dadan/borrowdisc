@@ -7,10 +7,10 @@ use borrowdisc_core::spu::SAMPLE_RATE;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 
-/// Samples collected before playing starts, to ride out uneven frames (50 ms).
-const CUSHION: usize = SAMPLE_RATE as usize / 20;
-/// The most that waits to be played, so that the sound cannot lag (150 ms).
-const LIMIT: usize = SAMPLE_RATE as usize * 3 / 20;
+/// Samples collected before playing starts, to ride out uneven frames (80 ms).
+const CUSHION: usize = SAMPLE_RATE as usize * 2 / 25;
+/// The most that waits to be played, so that the sound cannot lag (200 ms).
+const LIMIT: usize = SAMPLE_RATE as usize / 5;
 /// How far the speed may bend to keep the queue at its cushion: too little to
 /// hear, enough to take up the difference between two clocks.
 const BEND: f64 = 0.005;
@@ -43,6 +43,11 @@ impl Queue {
         self.frames.extend(samples.as_chunks::<2>().0);
         let excess = self.frames.len().saturating_sub(LIMIT);
         self.frames.drain(..excess);
+    }
+
+    /// Whether so little waits that the console should hurry.
+    fn low(&self) -> bool {
+        self.frames.len() < CUSHION / 2
     }
 
     /// The next device frame: silence until there is enough to play.
@@ -107,6 +112,11 @@ impl Audio {
             .map_or(0, |mut queue| std::mem::take(&mut queue.dry))
     }
 
+    /// Whether so little waits that the console should hurry.
+    pub fn low(&self) -> bool {
+        self.queue.lock().is_ok_and(|queue| queue.low())
+    }
+
     pub fn push(&self, samples: &[i16]) {
         if let Ok(mut queue) = self.queue.lock() {
             queue.push(samples);
@@ -155,10 +165,12 @@ mod tests {
         assert_eq!(queue.next(), [0.0; 2]);
         queue.push(&vec![16384; 2 * CUSHION]);
         assert_eq!(queue.next(), [0.5; 2]);
+        assert!(!queue.low());
         for _ in 0..2 * CUSHION {
             queue.next();
         }
         assert_eq!(queue.dry, 1);
+        assert!(queue.low());
     }
 
     #[test]

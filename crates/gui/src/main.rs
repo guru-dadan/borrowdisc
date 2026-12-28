@@ -39,6 +39,8 @@ use crate::deck::{Deck, Disc, Effect, Phase};
 /// UNVERIFIED for PAL: games are paced at the NTSC rate (psx-spx: 59.826 Hz).
 /// How long to wait when a frame made no sound to measure it by.
 const FRAME_TIME: Duration = Duration::from_nanos(16_715_000);
+/// Frames run at most for one picture on screen, to make up for late ones.
+const CATCH_UP: u32 = 3;
 /// A game saves sector by sector: the card file is written once it pauses.
 const CARD_PAUSE: Duration = Duration::from_secs(1);
 const NOTICE_TIME: Duration = Duration::from_secs(3);
@@ -572,6 +574,10 @@ impl App {
         length
     }
 
+    fn sound_low(&self) -> bool {
+        self.audio.as_ref().is_some_and(Audio::low)
+    }
+
     /// Logs when the console falls behind or the sound breaks up.
     fn watch_speed(&mut self, start: Instant, length: Duration) {
         if self.system.is_none() {
@@ -1049,7 +1055,7 @@ impl eframe::App for App {
             return;
         }
         let now = Instant::now();
-        if now >= self.next_frame {
+        if now >= self.next_frame || self.sound_low() {
             let states = self.input.read(ctx);
             if let Some(system) = &mut self.system {
                 let sio = &mut system.bus.sio;
@@ -1063,18 +1069,27 @@ impl eframe::App for App {
                     }
                 }
             }
-            let start = Instant::now();
-            let length = self.emulate_frame();
-            self.watch_speed(start, length);
+            // The screen does not keep the console's time, so a late console
+            // runs several frames before the next picture.
+            for _ in 0..CATCH_UP {
+                let start = Instant::now();
+                let length = self.emulate_frame();
+                self.watch_speed(start, length);
+                let done = Instant::now();
+                // Time that cannot be made up is dropped, and frames run for
+                // the sound's sake do not put off the ones after them.
+                let earliest = now.checked_sub(length).unwrap_or(now);
+                self.next_frame = (self.next_frame + length).clamp(earliest, done + length);
+                if done < self.next_frame && !self.sound_low() {
+                    break;
+                }
+            }
             if let Some(system) = &self.system {
                 for port in 0..bindings::PORTS {
                     self.input.rumble(port, system.bus.sio.motors(port));
                 }
             }
             self.update_texture(ctx);
-            // A late frame is made up for, a stall of several is not.
-            let earliest = now.checked_sub(length).unwrap_or(now);
-            self.next_frame = (self.next_frame + length).max(earliest);
         }
         ctx.request_repaint_after(self.next_frame.saturating_duration_since(Instant::now()));
     }
