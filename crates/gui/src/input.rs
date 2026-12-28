@@ -1,49 +1,10 @@
 //! The keyboard and the gamepads as the controller in port 1.
 
-use borrowdisc_core::sio::button;
 use eframe::egui::{self, Key};
 use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Repeat};
-use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
+use gilrs::{Axis, Button, EventType, Gamepad, GamepadId, Gilrs};
 
-const KEYS: [(Key, u16); 14] = [
-    (Key::ArrowUp, button::UP),
-    (Key::ArrowDown, button::DOWN),
-    (Key::ArrowLeft, button::LEFT),
-    (Key::ArrowRight, button::RIGHT),
-    (Key::X, button::CROSS),
-    (Key::C, button::CIRCLE),
-    (Key::Z, button::SQUARE),
-    (Key::S, button::TRIANGLE),
-    (Key::Q, button::L1),
-    (Key::E, button::R1),
-    (Key::Num1, button::L2),
-    (Key::Num3, button::R2),
-    (Key::Enter, button::START),
-    (Key::Backspace, button::SELECT),
-];
-
-/// The Analog button on the keyboard.
-pub const ANALOG_KEY: Key = Key::A;
-
-/// Face buttons are matched by where they sit, not by their letter.
-const PAD: [(Button, u16); 16] = [
-    (Button::DPadUp, button::UP),
-    (Button::DPadDown, button::DOWN),
-    (Button::DPadLeft, button::LEFT),
-    (Button::DPadRight, button::RIGHT),
-    (Button::South, button::CROSS),
-    (Button::East, button::CIRCLE),
-    (Button::West, button::SQUARE),
-    (Button::North, button::TRIANGLE),
-    (Button::LeftTrigger, button::L1),
-    (Button::RightTrigger, button::R1),
-    (Button::LeftTrigger2, button::L2),
-    (Button::RightTrigger2, button::R2),
-    (Button::LeftThumb, button::L3),
-    (Button::RightThumb, button::R3),
-    (Button::Start, button::START),
-    (Button::Select, button::SELECT),
-];
+use crate::bindings::{ACTIONS, ANALOG, PORTS, PadButton, Ports, RESERVED_KEYS};
 
 /// What the player is doing right now.
 pub struct State {
@@ -54,79 +15,217 @@ pub struct State {
     pub analog: bool,
 }
 
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            buttons: 0,
+            sticks: [0x80; 4],
+            analog: false,
+        }
+    }
+}
+
+/// An action waiting to be given a key or a gamepad button.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Capture {
+    pub port: usize,
+    pub action: usize,
+    pub gamepad: bool,
+    /// Carry on with the next action afterwards.
+    pub all: bool,
+}
+
 pub struct Input {
+    pub ports: Ports,
+    pub capture: Option<Capture>,
     /// `None` where gamepads cannot be read.
     gilrs: Option<Gilrs>,
-    /// The gamepad used last.
-    active: Option<GamepadId>,
-    /// The rumble playing now, and the motor strengths it was made for.
-    rumble: Option<(Effect, [u8; 2])>,
+    /// The gamepad of each port: they are filled in the order found.
+    pads: [Option<GamepadId>; PORTS],
+    /// The rumble playing on each port, and the motor strengths it was made
+    /// for.
+    rumble: [Option<(Effect, [u8; 2])>; PORTS],
 }
 
 impl Input {
     pub fn new() -> Self {
         Self {
+            ports: Ports::default(),
+            capture: None,
             gilrs: Gilrs::new().ok(),
-            active: None,
-            rumble: None,
+            pads: [None; PORTS],
+            rumble: [None, None],
         }
     }
 
-    pub fn read(&mut self, ctx: &egui::Context) -> State {
-        let (mut buttons, mut analog) = ctx.input(|input| {
-            let held = KEYS
-                .iter()
-                .filter(|(key, _)| input.key_down(*key))
-                .fold(0, |buttons, (_, button)| buttons | button);
-            (held, input.key_pressed(ANALOG_KEY))
+    /// Takes in what the gamepads did, and returns the buttons newly pressed.
+    fn poll(&mut self) -> Vec<(GamepadId, PadButton)> {
+        let mut pressed = Vec::new();
+        let Some(gilrs) = &mut self.gilrs else {
+            return pressed;
+        };
+        while let Some(event) = gilrs.next_event() {
+            if let EventType::ButtonPressed(button, code) = event.event {
+                let button = match button {
+                    Button::Unknown => PadButton::Raw(code.into_u32()),
+                    known => PadButton::Standard(known),
+                };
+                pressed.push((event.id, button));
+            }
+        }
+        // Unplugged gamepads free their port, new ones take a free port.
+        for (port, slot) in self.pads.iter_mut().enumerate() {
+            if slot.is_some_and(|id| gilrs.connected_gamepad(id).is_none()) {
+                *slot = None;
+                self.rumble[port] = None;
+            }
+        }
+        for (id, _) in gilrs.gamepads() {
+            if !self.pads.contains(&Some(id))
+                && let Some(slot) = self.pads.iter_mut().find(|slot| slot.is_none())
+            {
+                *slot = Some(id);
+            }
+        }
+        pressed
+    }
+
+    fn gamepad(&self, port: usize) -> Option<Gamepad<'_>> {
+        self.gilrs.as_ref()?.connected_gamepad(self.pads[port]?)
+    }
+
+    /// The name of the gamepad in a port.
+    pub fn gamepad_name(&self, port: usize) -> Option<String> {
+        self.gamepad(port).map(|pad| pad.name().to_owned())
+    }
+
+    /// Gives each controller the gamepad of the other.
+    pub fn swap_gamepads(&mut self) {
+        self.rumble = [None, None];
+        self.pads.swap(0, 1);
+    }
+
+    /// The first controller is always plugged in, the second one once it has
+    /// a gamepad or a key.
+    fn plugged(&self, port: usize) -> bool {
+        port == 0
+            || self.gamepad(port).is_some()
+            || self.ports.0[port].keys.iter().any(Option::is_some)
+    }
+
+    /// What is held right now.
+    pub fn state(&self, ctx: &egui::Context, port: usize) -> State {
+        let bindings = &self.ports.0[port];
+        let mut state = State::default();
+        ctx.input(|input| {
+            for (action, (.., bit)) in ACTIONS.iter().enumerate() {
+                let Some(key) = bindings.keys[action] else {
+                    continue;
+                };
+                if input.key_down(key) {
+                    state.buttons |= bit;
+                }
+                state.analog |= action == ANALOG && input.key_pressed(key);
+            }
         });
-        let mut sticks = [0x80; 4];
-        if let Some(gilrs) = &mut self.gilrs {
-            while let Some(event) = gilrs.next_event() {
-                match event.event {
-                    EventType::ButtonPressed(button, _) => {
-                        self.active = Some(event.id);
-                        analog |= button == Button::Mode;
-                    }
-                    EventType::Connected => self.active = self.active.or(Some(event.id)),
-                    EventType::Disconnected if self.active == Some(event.id) => {
-                        self.active = None;
-                        self.rumble = None;
-                    }
-                    _ => {}
-                }
-            }
-            let first = || gilrs.gamepads().next().map(|(id, _)| id);
-            self.active = self.active.or_else(first);
-            if let Some(pad) = self.active.and_then(|id| gilrs.connected_gamepad(id)) {
-                for (from, to) in PAD {
-                    if pad.is_pressed(from) {
-                        buttons |= to;
-                    }
-                }
-                sticks = [
-                    axis(pad.value(Axis::RightStickX)),
-                    axis(-pad.value(Axis::RightStickY)),
-                    axis(pad.value(Axis::LeftStickX)),
-                    axis(-pad.value(Axis::LeftStickY)),
-                ];
+        let Some(pad) = self.gamepad(port) else {
+            return state;
+        };
+        for (action, (.., bit)) in ACTIONS.iter().enumerate() {
+            if bindings.pad[action].is_some_and(|button| held(&pad, button)) {
+                state.buttons |= bit;
             }
         }
-        State {
-            buttons,
-            sticks,
-            analog,
-        }
+        state.sticks = [
+            axis(pad.value(Axis::RightStickX)),
+            axis(-pad.value(Axis::RightStickY)),
+            axis(pad.value(Axis::LeftStickX)),
+            axis(-pad.value(Axis::LeftStickY)),
+        ];
+        state
     }
 
-    /// Runs the motors of the gamepad, which has a small and a large one.
-    pub fn rumble(&mut self, motors: [u8; 2]) {
-        if self.rumble.as_ref().map_or([0; 2], |(_, now)| *now) == motors {
+    /// The controllers for this frame; `None` is unplugged.
+    pub fn read(&mut self, ctx: &egui::Context) -> [Option<State>; PORTS] {
+        let pressed = self.poll();
+        std::array::from_fn(|port| {
+            let mut state = self.plugged(port).then(|| self.state(ctx, port))?;
+            let analog = self.ports.0[port].pad[ANALOG];
+            state.analog |= pressed
+                .iter()
+                .any(|&(id, button)| Some(id) == self.pads[port] && Some(button) == analog);
+            Some(state)
+        })
+    }
+
+    /// Starts waiting for every gamepad button of a controller in turn.
+    pub fn capture_all(&mut self, port: usize) {
+        self.capture = Some(Capture {
+            port,
+            action: 0,
+            gamepad: true,
+            all: true,
+        });
+    }
+
+    /// Goes on to the next action, or stops.
+    pub fn next_capture(&mut self) {
+        self.capture = self.capture.and_then(|capture| {
+            let action = capture.action + 1;
+            (capture.all && action < ACTIONS.len()).then_some(Capture { action, ..capture })
+        });
+    }
+
+    /// Waits for the key or button the captured action is to get. Returns
+    /// whether the bindings changed. Escape gives up.
+    pub fn finish_capture(&mut self, ctx: &egui::Context) -> bool {
+        let pressed = self.poll();
+        let Some(capture) = self.capture else {
+            return false;
+        };
+        let key = ctx.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat: false,
+                    ..
+                } => Some(*key),
+                _ => None,
+            })
+        });
+        if key == Some(Key::Escape) {
+            self.capture = None;
+            return false;
+        }
+        if capture.gamepad {
+            // Only the gamepad of this port, if it has one.
+            let own = self.pads[capture.port];
+            let Some(&(_, button)) = pressed
+                .iter()
+                .find(|(id, _)| own.is_none_or(|own| own == *id))
+            else {
+                return false;
+            };
+            self.ports.0[capture.port].set_pad(capture.action, button);
+        } else {
+            let Some(key) = key.filter(|key| !RESERVED_KEYS.contains(key)) else {
+                return false;
+            };
+            self.ports.set_key(capture.port, capture.action, key);
+        }
+        self.next_capture();
+        true
+    }
+
+    /// Runs the motors of a gamepad, which has a small and a large one.
+    pub fn rumble(&mut self, port: usize, motors: [u8; 2]) {
+        if self.rumble[port].as_ref().map_or([0; 2], |(_, now)| *now) == motors {
             return;
         }
         // Dropping an effect stops it.
-        self.rumble = None;
-        let (Some(gilrs), Some(id)) = (&mut self.gilrs, self.active) else {
+        self.rumble[port] = None;
+        let (Some(gilrs), Some(id)) = (&mut self.gilrs, self.pads[port]) else {
             return;
         };
         if motors == [0; 2] {
@@ -149,8 +248,18 @@ impl Input {
         if let Ok(effect) = effect
             && effect.play().is_ok()
         {
-            self.rumble = Some((effect, motors));
+            self.rumble[port] = Some((effect, motors));
         }
+    }
+}
+
+fn held(pad: &Gamepad<'_>, button: PadButton) -> bool {
+    match button {
+        PadButton::Standard(button) => pad.is_pressed(button),
+        PadButton::Raw(raw) => pad
+            .state()
+            .buttons()
+            .any(|(code, data)| code.into_u32() == raw && data.is_pressed()),
     }
 }
 

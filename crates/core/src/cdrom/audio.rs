@@ -50,6 +50,7 @@ fn saturate(value: i32) -> i16 {
     value.clamp(-0x8000, 0x7FFF) as i16
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CdAudio {
     /// Stereo frames at 44100 Hz.
     frames: VecDeque<[i16; 2]>,

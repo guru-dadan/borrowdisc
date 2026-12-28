@@ -26,7 +26,7 @@ pub struct VideoEvents {
     pub in_vblank: bool,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 struct Timer {
     counter: u16,
     mode: u16,
@@ -39,7 +39,7 @@ struct Timer {
     released: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Timers {
     timers: [Timer; 3],
 }

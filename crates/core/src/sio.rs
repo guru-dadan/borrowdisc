@@ -49,7 +49,7 @@ const ACK_LENGTH: u32 = 100;
 const FIFO_LENGTH: usize = 8;
 
 /// The device talking on the selected port.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 enum Device {
     /// Waiting for the address byte.
     #[default]
@@ -60,7 +60,7 @@ enum Device {
     Silent,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Sio {
     control: u16,
     mode: u16,
@@ -76,6 +76,7 @@ pub struct Sio {
     device: Device,
     /// The controller in each port; `None` is unplugged.
     pads: [Option<Pad>; 2],
+    #[serde(skip)]
     pub cards: [Option<MemCard>; 2],
 }
 

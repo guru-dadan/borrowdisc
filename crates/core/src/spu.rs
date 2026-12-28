@@ -67,7 +67,7 @@ fn saturate(value: i32) -> i32 {
     value.clamp(-0x8000, 0x7FFF)
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Phase {
     #[default]
     Off,
@@ -77,7 +77,7 @@ enum Phase {
     Release,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 struct Voice {
     volume: [Volume; 2],
     pitch: u16,
@@ -97,6 +97,7 @@ struct Voice {
     level: i32,
     counter: u32,
     /// Output after the envelope, which modulates the next voice.
+    #[serde(skip)]
     output: i32,
 }
 
@@ -201,8 +202,10 @@ impl Voice {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Spu {
     ram: Box<[u8]>,
+    #[serde(with = "serde_big_array::BigArray")]
     registers: [u16; STORED],
     voices: [Voice; VOICES],
     main_volume: [Volume; 2],
@@ -218,6 +221,7 @@ pub struct Spu {
     /// Byte position in the four capture buffers.
     capture: usize,
     cycles: u32,
+    #[serde(skip)]
     output: Vec<i16>,
 }
 
@@ -245,6 +249,10 @@ impl Default for Spu {
 }
 
 impl Spu {
+    pub(crate) fn has_its_memory(&self) -> bool {
+        self.ram.len() == RAM_SIZE
+    }
+
     fn register(&self, offset: u32) -> u16 {
         self.registers[offset as usize / 2]
     }

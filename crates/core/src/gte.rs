@@ -85,6 +85,7 @@ struct Command {
     word: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Gte {
     data: [u32; 32],
     control: [u32; 32],

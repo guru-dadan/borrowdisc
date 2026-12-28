@@ -47,7 +47,9 @@ or another program is holding is waited for, for up to a minute.
 
 ## Controls
 
-The keyboard and a gamepad are the controller in port 1, a DualShock.
+The console has two controller ports, each with a DualShock. The first
+gamepad found is controller 1, the second one controller 2. The keyboard
+starts as controller 1; the table shows its defaults.
 
 | Controller | Key | Gamepad |
 |---|---|---|
@@ -60,10 +62,21 @@ The keyboard and a gamepad are the controller in port 1, a DualShock.
 | Start, Select | Enter, Backspace | Start, Select |
 | Analog mode | A | Guide button, if the system passes it on |
 | Open or close the lid | L | |
+| Save state, load state | F5, F8 | |
+
+Click **Controls** for a drawing of each controller: click a button on it to
+give it another key or gamepad button, or set all gamepad buttons one after
+another. Buttons held down light up. The choice is kept
+in `controls.ini` in the data folder. L, F5, F8 and Esc are taken by the
+window.
 
 The sticks and L3, R3 work in analog mode. Many games switch it on by
 themselves; otherwise press A or the **Analog** button at the top. Rumble
 needs a gamepad whose motors your system supports.
+
+A save state keeps the whole console at one moment. There is one per disc,
+in the `savestates` folder, and saving again replaces it. An update of
+BorrowDisc may make older states unreadable, so also save in the game.
 
 Memory cards are `card1.mcr` and `card2.mcr` in the `memcards` folder. They
 are plain 128 KB images, as other emulators use.

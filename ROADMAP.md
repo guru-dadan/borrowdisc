@@ -84,10 +84,10 @@ Status: intro BIOS SCPH-1001 menghasilkan suara (direkam lewat CLI `--audio`). `
 
 ## Fase 6: Kenyamanan pemain
 
-- [ ] Save state (termasuk status tutup dan disc aktif)
+- [x] Save state (termasuk status tutup dan disc aktif; satu slot per disc)
 - [x] Analog dan DualShock dengan getar (protokol diuji dengan unit test; belum dicoba dengan game dan stik fisik)
 - [ ] Format disc tambahan (CHD, ISO, M3U untuk multi-disc)
-- [ ] Pengaturan, daftar game, fullscreen
+- [ ] Pengaturan, daftar game, fullscreen (pengaturan tombol sudah ada)
 - [ ] Rilis pertama untuk Windows
 
 **Selesai kalau:** ada rilis yang bisa dipakai tanpa menyentuh terminal.

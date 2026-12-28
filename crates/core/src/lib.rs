@@ -16,6 +16,7 @@ pub mod irq;
 pub mod mdec;
 pub mod sio;
 pub mod spu;
+pub mod state;
 pub mod system;
 pub mod timers;
 

@@ -4,6 +4,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
+mod bindings;
+mod controls;
 mod deck;
 mod input;
 mod setup;
@@ -16,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
+use borrowdisc_core::cdrom::DriveState;
 use borrowdisc_core::disc::Disc as Image;
 use borrowdisc_core::system::System;
 use borrowdisc_data::{BiosChoice, DataDir, open_disc};
@@ -28,6 +31,7 @@ use crate::deck::{Deck, Disc, Effect, Phase};
 const FRAME_TIME: Duration = Duration::from_nanos(16_715_000);
 /// A game saves sector by sector: the card file is written once it pauses.
 const CARD_PAUSE: Duration = Duration::from_secs(1);
+const NOTICE_TIME: Duration = Duration::from_secs(3);
 
 /// What the user asked for.
 enum Action {
@@ -40,7 +44,10 @@ enum Action {
     Rescan,
     CheckUpdate,
     Update(String),
-    ToggleAnalog,
+    ToggleAnalog(usize),
+    SaveState,
+    LoadState,
+    ShowControls,
 }
 
 /// What the data folder holds, read at start and on request.
@@ -115,9 +122,14 @@ struct App {
     /// the next start.
     audio: Option<Audio>,
     input: input::Input,
+    /// Whether the window that changes the controls is up.
+    controls_open: bool,
+    controls: controls::Controls,
     next_frame: Instant,
     /// When a memory card last changed without being written to disk.
     unsaved_cards: [Option<Instant>; 2],
+    /// What the last save or load did, until it has been up for a while.
+    notice: Option<(String, Instant)>,
     /// Emulation stopped on something it cannot do yet.
     error: Option<String>,
     /// The first-start question, until it is answered.
@@ -134,7 +146,7 @@ impl App {
         } else {
             Library::scan()
         };
-        Self {
+        let mut app = Self {
             library,
             setup,
             updater: update::Updater::check(false),
@@ -144,10 +156,15 @@ impl App {
             texture: None,
             audio: None,
             input: input::Input::new(),
+            controls_open: false,
+            controls: controls::Controls::default(),
             next_frame: Instant::now(),
             unsaved_cards: [None; 2],
+            notice: None,
             error: None,
-        }
+        };
+        app.load_controls();
+        app
     }
 
     /// Turns the console off and forgets its picture and errors.
@@ -156,7 +173,9 @@ impl App {
         self.system = None;
         self.texture = None;
         self.audio = None;
-        self.input.rumble([0; 2]);
+        for port in 0..bindings::PORTS {
+            self.input.rumble(port, [0; 2]);
+        }
         self.error = None;
     }
 
@@ -281,17 +300,21 @@ impl App {
                 self.power_off();
                 self.deck = Deck::default();
             }
-            Action::ToggleAnalog => {
+            Action::ToggleAnalog(port) => {
                 if let Some(system) = &mut self.system {
-                    system.bus.sio.toggle_analog(0);
+                    system.bus.sio.toggle_analog(port);
                 }
             }
+            Action::SaveState => self.save_state(),
+            Action::LoadState => self.load_state(),
+            Action::ShowControls => self.controls_open = true,
             Action::CheckUpdate => self.updater = update::Updater::check(true),
             Action::Update(version) => self.updater.download(version),
             Action::Rescan => {
                 self.save_cards(Duration::ZERO);
                 self.error = None;
                 self.library = Library::scan();
+                self.load_controls();
             }
             Action::OpenFolder => {
                 if let Some(data) = &self.library.data
@@ -300,6 +323,76 @@ impl App {
                     self.error = Some(format!("Cannot open the folder: {error}"));
                 }
             }
+        }
+    }
+
+    fn load_controls(&mut self) {
+        let text = self.library.data.as_ref().and_then(DataDir::load_controls);
+        self.input.ports =
+            text.map_or_else(Default::default, |text| bindings::Ports::from_text(&text));
+    }
+
+    fn save_controls(&mut self) {
+        let Some(data) = &self.library.data else {
+            return;
+        };
+        if let Err(error) = data.save_controls(&self.input.ports.to_text()) {
+            self.notify(&format!("Cannot save the controls: {error}"));
+        }
+    }
+
+    /// States are kept per disc in the tray.
+    fn state_name(&self) -> &str {
+        let file = self
+            .deck
+            .disc
+            .as_ref()
+            .and_then(|disc| disc.file.as_deref());
+        file.unwrap_or("BIOS")
+    }
+
+    fn notify(&mut self, text: &str) {
+        self.notice = Some((text.to_owned(), Instant::now()));
+    }
+
+    fn save_state(&mut self) {
+        let (Some(system), Some(data)) = (&self.system, &self.library.data) else {
+            return;
+        };
+        match data.save_state(self.state_name(), &system.save_state()) {
+            Ok(()) => self.notify("State saved."),
+            Err(error) => self.notify(&format!("Cannot save the state: {error}")),
+        }
+    }
+
+    fn load_state(&mut self) {
+        let Some(data) = &self.library.data else {
+            return;
+        };
+        let state = data.load_state(self.state_name());
+        let image = self.image();
+        let Some(system) = &mut self.system else {
+            return;
+        };
+        let loaded = match (state, image) {
+            (Ok(state), Ok(image)) => system
+                .load_state(&state)
+                .map(|()| system.bus.cdrom.attach(image))
+                .map_err(|error| error.to_string()),
+            (Err(error), _) if error.kind() == std::io::ErrorKind::NotFound => {
+                Err("there is none for this disc".to_owned())
+            }
+            (Err(error), _) => Err(error.to_string()),
+            (_, Err(message)) => Err(message),
+        };
+        match loaded {
+            Ok(()) => {
+                // The lid is as it was when the state was saved.
+                self.deck.lid_open = system.bus.cdrom.state() == DriveState::Open;
+                self.error = None;
+                self.notify("State loaded.");
+            }
+            Err(message) => self.notify(&format!("Cannot load the state: {message}")),
         }
     }
 
@@ -359,12 +452,23 @@ impl App {
                 add(ui, "Start over", true, Action::StartOver);
                 if let Some(system) = &self.system {
                     // The Analog button of the controller, and its light.
-                    let label = if system.bus.sio.analog(0) {
+                    let sio = &system.bus.sio;
+                    let label = if sio.analog(0) {
                         "Analog: on"
                     } else {
                         "Analog: off"
                     };
-                    add(ui, label, true, Action::ToggleAnalog);
+                    add(ui, label, true, Action::ToggleAnalog(0));
+                    if self.input.gamepad_name(1).is_some() {
+                        let label = if sio.analog(1) {
+                            "Analog 2: on"
+                        } else {
+                            "Analog 2: off"
+                        };
+                        add(ui, label, true, Action::ToggleAnalog(1));
+                    }
+                    add(ui, "Load state (F8)", true, Action::LoadState);
+                    add(ui, "Save state (F5)", true, Action::SaveState);
                 }
                 add(
                     ui,
@@ -373,6 +477,7 @@ impl App {
                     Action::CheckUpdate,
                 );
                 add(ui, "Data folder", true, Action::OpenFolder);
+                add(ui, "Controls", true, Action::ShowControls);
                 add(ui, "Rescan", true, Action::Rescan);
                 let bios = matches!(self.library.bios, Some(Ok(_)));
                 add(ui, "Boot BIOS", bios, Action::Boot);
@@ -417,7 +522,12 @@ impl App {
             .bios
             .as_ref()
             .and_then(|bios| bios.as_ref().err());
-        let message = self.error.as_ref().or(missing_bios).cloned();
+        let notice = self
+            .notice
+            .as_ref()
+            .filter(|(_, since)| since.elapsed() < NOTICE_TIME)
+            .map(|(text, _)| text);
+        let message = notice.or(self.error.as_ref()).or(missing_bios).cloned();
         // The panels stay above the message.
         let mut panel = rect;
         if message.is_some() {
@@ -578,18 +688,29 @@ impl eframe::App for App {
         }
         let now = Instant::now();
         if now >= self.next_frame {
-            let state = self.input.read(ctx);
+            // The game gets no input while the controls are being changed.
+            let states = if self.controls_open {
+                [Some(input::State::default()), None]
+            } else {
+                self.input.read(ctx)
+            };
             if let Some(system) = &mut self.system {
                 let sio = &mut system.bus.sio;
-                sio.set_pad(0, Some(state.buttons));
-                sio.set_sticks(0, state.sticks);
-                if state.analog {
-                    sio.toggle_analog(0);
+                for (port, state) in states.iter().enumerate() {
+                    sio.set_pad(port, state.as_ref().map(|state| state.buttons));
+                    if let Some(state) = state {
+                        sio.set_sticks(port, state.sticks);
+                        if state.analog {
+                            sio.toggle_analog(port);
+                        }
+                    }
                 }
             }
             self.emulate_frame();
             if let Some(system) = &self.system {
-                self.input.rumble(system.bus.sio.motors(0));
+                for port in 0..bindings::PORTS {
+                    self.input.rumble(port, system.bus.sio.motors(port));
+                }
             }
             self.update_texture(ctx);
             // Do not try to catch up after a stall.
@@ -603,13 +724,14 @@ impl eframe::App for App {
             if setup.show(ui) {
                 self.setup = None;
                 self.library = Library::scan();
+                self.load_controls();
                 ui.ctx().request_repaint();
             }
             return;
         }
         // The keyboard is the controller: no button may keep the focus, or
         // Enter and the arrows would press it.
-        if self.emulating() {
+        if self.emulating() || self.controls_open {
             ui.memory_mut(|memory| {
                 if let Some(focused) = memory.focused() {
                     memory.surrender_focus(focused);
@@ -618,8 +740,17 @@ impl eframe::App for App {
         }
         let mut actions = Vec::new();
         // L opens and closes the lid.
-        if ui.input(|input| input.key_pressed(egui::Key::L)) {
+        let hotkeys = !self.controls_open;
+        if hotkeys && ui.input(|input| input.key_pressed(egui::Key::L)) {
             actions.push(Action::ToggleLid);
+        }
+        for (key, action) in [
+            (egui::Key::F5, Action::SaveState),
+            (egui::Key::F8, Action::LoadState),
+        ] {
+            if hotkeys && ui.input(|input| input.key_pressed(key)) {
+                actions.push(action);
+            }
         }
         let frame = egui::Frame::NONE.fill(theme::PAGE).inner_margin(24);
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
@@ -628,6 +759,13 @@ impl eframe::App for App {
                 .auto_shrink(false)
                 .show(ui, |ui| self.page(ui, &mut actions));
         });
+        if self.controls_open
+            && self
+                .controls
+                .show(ui.ctx(), &mut self.input, &mut self.controls_open)
+        {
+            self.save_controls();
+        }
 
         if !actions.is_empty() {
             for action in actions {

@@ -1,0 +1,285 @@
+//! The window that changes which key and gamepad button does what, drawn as a
+//! controller: click a button on it to change it.
+
+use eframe::egui::{
+    self, Align2, Color32, CursorIcon, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
+    vec2,
+};
+
+use crate::bindings::{ACTIONS, ANALOG, PORTS, Ports};
+use crate::input::{Capture, Input, State};
+use crate::theme;
+
+const SIZE: Vec2 = vec2(600.0, 340.0);
+const BODY: Color32 = Color32::from_rgb(0x2E, 0x3A, 0x37);
+const BUTTON: Color32 = Color32::from_rgb(0x55, 0x66, 0x61);
+const HOVER: Color32 = Color32::from_rgb(0x72, 0x87, 0x80);
+const HELD: Color32 = Color32::from_rgb(0x35, 0xC4, 0x75);
+const MARK: Color32 = Color32::from_rgb(0xF2, 0xF5, 0xF3);
+
+/// Which controller and which of its buttons are being looked at.
+#[derive(Default)]
+pub struct Controls {
+    port: usize,
+    selected: usize,
+}
+
+/// What is drawn on a button.
+#[derive(Clone, Copy)]
+enum Face {
+    Text(&'static str),
+    Arrow(Vec2),
+    Triangle,
+    Circle,
+    Cross,
+    Square,
+}
+
+/// Where each action sits on the drawing: action, center, size, what it shows.
+/// The order of the actions is that of [`ACTIONS`].
+#[rustfmt::skip]
+const PARTS: [(usize, f32, f32, f32, f32, Face); 17] = [
+    (0, 140.0, 126.0, 34.0, 36.0, Face::Arrow(vec2(0.0, -1.0))),
+    (1, 140.0, 194.0, 34.0, 36.0, Face::Arrow(vec2(0.0, 1.0))),
+    (2, 106.0, 160.0, 36.0, 34.0, Face::Arrow(vec2(-1.0, 0.0))),
+    (3, 174.0, 160.0, 36.0, 34.0, Face::Arrow(vec2(1.0, 0.0))),
+    (4, 460.0, 198.0, 38.0, 38.0, Face::Cross),
+    (5, 498.0, 160.0, 38.0, 38.0, Face::Circle),
+    (6, 422.0, 160.0, 38.0, 38.0, Face::Square),
+    (7, 460.0, 122.0, 38.0, 38.0, Face::Triangle),
+    (8, 140.0, 60.0, 130.0, 26.0, Face::Text("L1")),
+    (9, 460.0, 60.0, 130.0, 26.0, Face::Text("R1")),
+    (10, 140.0, 26.0, 130.0, 30.0, Face::Text("L2")),
+    (11, 460.0, 26.0, 130.0, 30.0, Face::Text("R2")),
+    (12, 230.0, 248.0, 76.0, 76.0, Face::Text("L3")),
+    (13, 370.0, 248.0, 76.0, 76.0, Face::Text("R3")),
+    (14, 330.0, 138.0, 48.0, 22.0, Face::Text("START")),
+    (15, 270.0, 138.0, 48.0, 22.0, Face::Text("SELECT")),
+    (ANALOG, 300.0, 180.0, 56.0, 20.0, Face::Text("ANALOG")),
+];
+
+impl Controls {
+    /// Shows the window. Returns whether the bindings changed; clears `open`
+    /// when it is closed.
+    pub fn show(&mut self, ctx: &egui::Context, input: &mut Input, open: &mut bool) -> bool {
+        let mut changed = input.finish_capture(ctx);
+        if let Some(capture) = input.capture {
+            // The drawing follows the button being waited for.
+            (self.port, self.selected) = (capture.port, capture.action);
+        }
+        egui::Window::new("Controls")
+            .open(open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                // The scroll bar gets its own room beside the drawing.
+                ui.spacing_mut().scroll.floating = false;
+                // As tall as its content, unless the screen is too small.
+                let height = ui.ctx().content_rect().height() - 90.0;
+                egui::ScrollArea::vertical()
+                    .max_height(height)
+                    .min_scrolled_height(height)
+                    .show(ui, |ui| changed |= self.page(ui, input));
+            });
+        if !*open {
+            input.capture = None;
+        }
+        // Gamepads do not wake the window up by themselves.
+        ctx.request_repaint_after(std::time::Duration::from_millis(30));
+        changed
+    }
+
+    fn page(&mut self, ui: &mut Ui, input: &mut Input) -> bool {
+        let mut changed = false;
+        ui.set_width(SIZE.x);
+        ui.horizontal(|ui| {
+            for port in 0..PORTS {
+                let label = format!("Controller {}", port + 1);
+                if ui.selectable_label(self.port == port, label).clicked() {
+                    self.port = port;
+                    input.capture = None;
+                }
+            }
+        });
+        let gamepad = input.gamepad_name(self.port);
+        ui.horizontal(|ui| {
+            ui.label(match &gamepad {
+                Some(name) => format!("Gamepad: {name}"),
+                None => "No gamepad. Press a button on one to wake it.".to_owned(),
+            });
+            let both = (0..PORTS).any(|port| input.gamepad_name(port).is_some());
+            if both && ui.button("Swap gamepads").clicked() {
+                input.swap_gamepads();
+            }
+        });
+        let state = input.state(ui.ctx(), self.port);
+        self.drawing(ui, input, &state);
+        ui.add_space(4.0);
+        self.selection(ui, input);
+        ui.separator();
+        ui.horizontal(|ui| {
+            let all = input.capture.is_some_and(|capture| capture.all);
+            if all {
+                ui.strong(format!(
+                    "Press {} on the gamepad.",
+                    ACTIONS[self.selected].1
+                ));
+                if ui.button("Skip").clicked() {
+                    input.next_capture();
+                }
+                if ui.button("Stop").clicked() {
+                    input.capture = None;
+                }
+            } else {
+                let button = egui::Button::new("Set all gamepad buttons");
+                if ui.add_enabled(gamepad.is_some(), button).clicked() {
+                    input.capture_all(self.port);
+                }
+                if ui.button("Restore defaults").clicked() {
+                    input.ports.0[self.port] = Ports::default().0[self.port].clone();
+                    input.capture = None;
+                    changed = true;
+                }
+            }
+        });
+        changed
+    }
+
+    /// The key and gamepad button of the selected action.
+    fn selection(&mut self, ui: &mut Ui, input: &mut Input) {
+        let (port, action) = (self.port, self.selected);
+        let bindings = &input.ports.0[port];
+        let key = bindings.keys[action].map(|key| key.name().to_owned());
+        let button = bindings.pad[action].map(|button| button.label());
+        ui.horizontal(|ui| {
+            ui.strong(ACTIONS[action].1);
+            ui.label("Keyboard:");
+            slot(ui, input, port, action, false, key);
+            ui.label("Gamepad:");
+            slot(ui, input, port, action, true, button);
+        });
+        ui.label("Click a button on the drawing, then a box, then press. Esc cancels.");
+    }
+
+    fn drawing(&mut self, ui: &mut Ui, input: &mut Input, state: &State) {
+        let (area, _) = ui.allocate_exact_size(SIZE, Sense::hover());
+        let at = |x: f32, y: f32| area.min + vec2(x, y);
+        let painter = ui.painter().clone();
+        // The body and its two grips.
+        for x in [118.0, 482.0] {
+            painter.circle_filled(at(x, 250.0), 80.0, BODY);
+        }
+        let body = Rect::from_min_max(at(48.0, 82.0), at(552.0, 270.0));
+        painter.rect_filled(body, 62, BODY);
+
+        for (action, x, y, width, height, face) in PARTS {
+            let rect = Rect::from_center_size(at(x, y), vec2(width, height));
+            let response = ui
+                .interact(rect, ui.scope_id().with(("part", action)), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(ACTIONS[action].1);
+            if response.clicked() {
+                self.selected = action;
+                input.capture = None;
+            }
+            let held = match action {
+                ANALOG => state.analog,
+                _ => state.buttons & ACTIONS[action].2 != 0,
+            };
+            let fill = if held {
+                HELD
+            } else if response.hovered() {
+                HOVER
+            } else {
+                BUTTON
+            };
+            let outline = if self.selected == action {
+                Stroke::new(3.0, theme::ORANGE)
+            } else {
+                Stroke::NONE
+            };
+            let mut center = rect.center();
+            if matches!(action, 12 | 13) {
+                // The cap moves with the stick.
+                let axis = if action == 12 { 2 } else { 0 };
+                let tilt = |value: u8| (f32::from(value) - 128.0) / 128.0 * 14.0;
+                painter.circle(center, 38.0, Color32::BLACK, outline);
+                center += vec2(tilt(state.sticks[axis]), tilt(state.sticks[axis + 1]));
+                painter.circle_filled(center, 26.0, fill);
+            } else if matches!(
+                face,
+                Face::Cross | Face::Circle | Face::Triangle | Face::Square
+            ) {
+                painter.circle(center, width / 2.0, fill, outline);
+            } else {
+                painter.rect(rect, 8, fill, outline, StrokeKind::Outside);
+            }
+            draw_face(&painter, center, face);
+        }
+    }
+}
+
+fn draw_face(painter: &egui::Painter, center: Pos2, face: Face) {
+    let line = Stroke::new(2.5, MARK);
+    let point = |x: f32, y: f32| center + vec2(x, y);
+    match face {
+        Face::Text(text) => {
+            let font = FontId::proportional(12.0);
+            painter.text(center, Align2::CENTER_CENTER, text, font, MARK);
+        }
+        Face::Arrow(way) => {
+            let across = vec2(way.y, way.x);
+            let tip = center + way * 8.0;
+            let base = center - way * 5.0;
+            let corners = vec![tip, base + across * 7.0, base - across * 7.0];
+            painter.add(egui::Shape::convex_polygon(corners, MARK, Stroke::NONE));
+        }
+        Face::Triangle => {
+            let corners = vec![point(0.0, -10.0), point(9.0, 6.0), point(-9.0, 6.0)];
+            painter.add(egui::Shape::closed_line(corners, line));
+        }
+        Face::Circle => {
+            painter.circle_stroke(center, 9.0, line);
+        }
+        Face::Cross => {
+            painter.line_segment([point(-8.0, -8.0), point(8.0, 8.0)], line);
+            painter.line_segment([point(-8.0, 8.0), point(8.0, -8.0)], line);
+        }
+        Face::Square => {
+            let corners = [(-8.0, -8.0), (8.0, -8.0), (8.0, 8.0), (-8.0, 8.0)];
+            let corners: Vec<Pos2> = corners.iter().map(|&(x, y)| point(x, y)).collect();
+            painter.add(egui::Shape::closed_line(corners, line));
+        }
+    }
+}
+
+fn slot(
+    ui: &mut Ui,
+    input: &mut Input,
+    port: usize,
+    action: usize,
+    gamepad: bool,
+    bound: Option<String>,
+) {
+    let capture = Capture {
+        port,
+        action,
+        gamepad,
+        all: false,
+    };
+    let waiting = input.capture.is_some_and(|current| {
+        (current.port, current.action, current.gamepad) == (port, action, gamepad)
+    });
+    let text = if waiting {
+        "Press…".to_owned()
+    } else {
+        bound.unwrap_or_else(|| "—".to_owned())
+    };
+    let button = egui::Button::new(text)
+        .min_size(vec2(140.0, 0.0))
+        .selected(waiting);
+    if ui.add(button).clicked() {
+        input.capture = Some(capture);
+    }
+}

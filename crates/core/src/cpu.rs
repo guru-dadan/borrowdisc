@@ -51,6 +51,7 @@ impl From<Exception> for Fault {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Cpu {
     regs: [u32; 32],
     pub hi: u32,

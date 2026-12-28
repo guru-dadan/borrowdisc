@@ -25,8 +25,9 @@ const M_APF2: [usize; 2] = [28, 29];
 const V_IN: [usize; 2] = [30, 31];
 
 /// The last 39 samples on one side, for the resampling filter.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct History {
+    #[serde(with = "serde_big_array::BigArray")]
     samples: [i32; 39],
     next: usize,
 }
@@ -59,7 +60,7 @@ impl History {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Reverb {
     pub registers: [u16; 32],
     /// Start of the work area, in bytes.

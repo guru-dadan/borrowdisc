@@ -26,7 +26,7 @@ const ZIGZAG: [usize; 64] = [
 /// Coefficients keep three fraction bits until the transform is done.
 type Block = [i32; 64];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Command {
     None,
     Decode,
@@ -34,6 +34,7 @@ enum Command {
     ScaleTable,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Mdec {
     command: Command,
     /// Bits 25-28 of the last command: depth, signedness and bit 15.
@@ -46,8 +47,11 @@ pub struct Mdec {
     /// The decoded macroblock, one 8x8 block after the other.
     output: Vec<u32>,
     read: usize,
+    #[serde(with = "serde_big_array::BigArray")]
     luminance: [u8; 64],
+    #[serde(with = "serde_big_array::BigArray")]
     color: [u8; 64],
+    #[serde(with = "serde_big_array::BigArray")]
     scale: [i16; 64],
     control: u32,
 }

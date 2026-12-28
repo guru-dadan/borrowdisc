@@ -6,7 +6,7 @@ Pengetahuan umum untuk siapa pun (manusia atau agen AI) yang mengerjakan repo in
 
 BorrowDisc: emulator PS1 dengan Rust, lisensi GPL-3.0. Fitur pembeda: kontrol tutup disc seperti konsol asli (buka, ganti disc, tutup) kapan saja saat berjalan.
 
-Status: GTE, controller DualShock (keyboard dan gamepad, belum dicoba dengan stik fisik), memory card, CD-ROM, dan tutup disc sudah ada. BIOS SCPH-1001 menampilkan intro, menu, dan layar memory card. SPU sudah ada dan GUI memutar suaranya. MDEC juga sudah ada. GTE lulus `gte/test-all`, tetapi banyak test ROM lain belum diuji. Game asli yang sudah dicoba: Metal Slug X (NTSC-U) sampai bermain di stage 1. Urutan kerja ada di [ROADMAP.md](ROADMAP.md).
+Status: GTE, controller DualShock (keyboard dan gamepad, belum dicoba dengan stik fisik), memory card, save state, CD-ROM, dan tutup disc sudah ada. BIOS SCPH-1001 menampilkan intro, menu, dan layar memory card. SPU sudah ada dan GUI memutar suaranya. MDEC juga sudah ada. GTE lulus `gte/test-all`, tetapi banyak test ROM lain belum diuji. Game asli yang sudah dicoba: Metal Slug X (NTSC-U) sampai bermain di stage 1. Urutan kerja ada di [ROADMAP.md](ROADMAP.md).
 
 ## Struktur rencana
 
@@ -91,6 +91,7 @@ File yang sudah ada tidak boleh ditimpa saat folder disiapkan. Path diurus `crat
 - Kode, komentar, dan pesan commit dalam bahasa Inggris.
 - Satu commit untuk satu perubahan logis.
 - Perbaikan akurasi disertai test yang menunjukkan perilakunya.
+- Field baru pada state emulator ikut diserialisasi (`crates/core/src/state.rs`); kalau tata letaknya berubah, naikkan `FORMAT`.
 - Perilaku hardware yang belum pasti diberi komentar `// UNVERIFIED:` beserta sumbernya.
 
 ## Rilis

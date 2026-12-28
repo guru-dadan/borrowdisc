@@ -72,22 +72,24 @@ pub enum DriveState {
     Ready,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Activity {
     Idle,
     Reading,
     Playing,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Response {
     interrupt: u8,
     bytes: Vec<u8>,
     /// The sector that becomes readable with a data interrupt.
+    #[serde(with = "crate::state::optional_sector")]
     sector: Option<Box<[u8; SECTOR_SIZE]>>,
 }
 
 /// What a second response does when its time comes.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 enum Later {
     Complete,
     /// Stop the motor, then complete.
@@ -96,7 +98,9 @@ enum Later {
     SeekFailed,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Cdrom {
+    #[serde(skip)]
     disc: Option<Disc>,
     lid_open: bool,
     /// Cycles left until the drive is ready after closing the lid.
@@ -126,6 +130,7 @@ pub struct Cdrom {
     result: [u8; 16],
     result_length: usize,
     result_position: usize,
+    #[serde(with = "crate::state::sector")]
     sector: Box<[u8; SECTOR_SIZE]>,
     data: Vec<u8>,
     data_position: usize,
@@ -171,6 +176,17 @@ impl Default for Cdrom {
 }
 
 impl Cdrom {
+    /// Puts the image of the disc a loaded state was made with in the drive,
+    /// leaving the drive as the state has it.
+    pub fn attach(&mut self, disc: Option<Disc>) {
+        self.disc = disc;
+    }
+
+    /// Moves the disc of another drive into this one, for a loaded state.
+    pub(crate) fn take_disc(&mut self, from: &mut Cdrom) {
+        self.disc = from.disc.take();
+    }
+
     pub fn state(&self) -> DriveState {
         if self.lid_open {
             DriveState::Open

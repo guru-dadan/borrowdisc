@@ -4,8 +4,10 @@
 //! there, never next to the program or in the repository.
 
 mod cards;
+mod controls;
 mod image;
 mod location;
+mod states;
 
 pub use image::open_disc;
 pub use location::{choose_folder, data_folder_in, needs_choice, suggested_folder};
@@ -182,6 +184,15 @@ mod tests {
             fs::write(temp.0.games_dir().join(name), "").unwrap();
         }
         assert_eq!(temp.0.games().unwrap(), ["a.iso", "b.CUE"]);
+    }
+
+    #[test]
+    fn a_state_is_replaced_and_read_back() {
+        let temp = Temp::new("states");
+        assert!(temp.0.load_state("a.cue").is_err());
+        temp.0.save_state("a.cue", &[1]).unwrap();
+        temp.0.save_state("a.cue", &[2]).unwrap();
+        assert_eq!(temp.0.load_state("a.cue").unwrap(), [2]);
     }
 
     #[test]

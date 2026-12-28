@@ -26,7 +26,7 @@ pub struct Frame {
 }
 
 /// A rectangle of VRAM being filled or read one pixel at a time.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Transfer {
     x: usize,
     y: usize,
@@ -62,6 +62,7 @@ impl Transfer {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Gpu {
     vram: Box<[u16]>,
     /// Words of the command being collected.
@@ -147,6 +148,10 @@ fn command_length(word: u32) -> usize {
 }
 
 impl Gpu {
+    pub(crate) fn has_its_memory(&self) -> bool {
+        self.vram.len() == VRAM_WIDTH * VRAM_HEIGHT
+    }
+
     fn reset(&mut self) {
         self.command.clear();
         self.upload = None;

@@ -47,12 +47,16 @@ pub enum Width {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BusError;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Bus {
     ram: Box<[u8]>,
+    #[serde(with = "serde_big_array::BigArray")]
     scratchpad: [u8; SCRATCHPAD_SIZE],
+    #[serde(skip)]
     bios: Box<[u8]>,
     /// Placeholder backing store for I/O registers that are not emulated yet:
     /// reads return the last value written.
+    #[serde(with = "serde_big_array::BigArray")]
     io: [u8; IO_SIZE],
     cache_control: u32,
     pub irq: Irq,
@@ -95,6 +99,19 @@ impl Default for Bus {
 }
 
 impl Bus {
+    /// Takes over what a save state leaves out: the BIOS, the disc and the
+    /// memory cards.
+    pub(crate) fn keep_media(&mut self, from: &mut Bus) {
+        self.bios = std::mem::take(&mut from.bios);
+        self.cdrom.take_disc(&mut from.cdrom);
+        self.sio.cards = std::mem::take(&mut from.sio.cards);
+    }
+
+    /// Whether the memories of a loaded state are as large as the machine's.
+    pub(crate) fn memory_has_its_size(&self) -> bool {
+        self.ram.len() == RAM_SIZE && self.gpu.has_its_memory() && self.spu.has_its_memory()
+    }
+
     pub fn new() -> Self {
         Self {
             ram: vec![0; RAM_SIZE].into_boxed_slice(),

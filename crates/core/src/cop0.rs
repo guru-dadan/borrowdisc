@@ -27,7 +27,7 @@ pub enum Exception {
 }
 
 /// Where the faulting instruction was.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Location {
     pub pc: u32,
     pub in_delay_slot: bool,
@@ -35,7 +35,7 @@ pub struct Location {
     pub branch_target: u32,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Cop0 {
     /// Breakpoint registers 3, 5, 7, 9 and 11 are stored but have no effect.
     breakpoints: [u32; 16],

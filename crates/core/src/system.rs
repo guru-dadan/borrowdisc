@@ -25,6 +25,7 @@ pub enum LoadError {
     OutOfRange,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct System {
     pub cpu: Cpu,
     pub bus: Bus,
@@ -32,6 +33,7 @@ pub struct System {
     /// without the intro.
     pub skip_intro: bool,
     /// Text printed through the BIOS `putchar` and `puts` calls.
+    #[serde(skip)]
     tty: Vec<u8>,
 }
 

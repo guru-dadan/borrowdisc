@@ -12,7 +12,7 @@ pub const OTC: usize = 6;
 const CHCR_START: u32 = 1 << 24;
 const CHCR_TRIGGER: u32 = 1 << 28;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct Channel {
     pub madr: u32,
     pub bcr: u32,
@@ -49,6 +49,7 @@ impl Channel {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Dma {
     pub channels: [Channel; 7],
     dpcr: u32,

@@ -10,7 +10,7 @@ const CONFIG: u8 = 0x43;
 const CENTER: u8 = 0x80;
 
 /// The state that outlives one conversation with the controller.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(super) struct Pad {
     /// Pressed buttons, as in [`button`].
     pub(super) buttons: u16,
@@ -67,7 +67,7 @@ impl Pad {
 }
 
 /// One conversation, from the command byte on.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Transfer {
     /// Bytes exchanged after the address.
     step: u8,

@@ -11,7 +11,7 @@ pub const SIO0: u16 = 1 << 7;
 pub const SPU: u16 = 1 << 9;
 const ALL: u16 = 0x07FF;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Irq {
     pub status: u16,
     pub mask: u16,

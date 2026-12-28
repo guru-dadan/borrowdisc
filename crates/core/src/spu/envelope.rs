@@ -53,7 +53,7 @@ pub fn advance(level: &mut i32, counter: &mut u32, rate: Rate) {
 }
 
 /// A volume register: either a fixed level or a sweep from the current one.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct Volume {
     register: u16,
     level: i32,

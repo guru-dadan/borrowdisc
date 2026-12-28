@@ -72,7 +72,7 @@ impl MemCard {
 }
 
 /// The state of one read, write or identify command.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(super) struct Transfer {
     /// Bytes exchanged after the address byte.
     step: u16,
@@ -80,6 +80,7 @@ pub(super) struct Transfer {
     sector: u16,
     previous: u8,
     checksum: u8,
+    #[serde(with = "serde_big_array::BigArray")]
     buffer: [u8; SECTOR],
 }
 
