@@ -40,7 +40,8 @@ impl SectorSource for Files {
     }
 }
 
-/// Opens a `.cue` sheet or an `.iso` image.
+/// Opens a `.cue` sheet, a `.chd` or `.iso` image, or a `.bin` without its
+/// sheet.
 pub fn open_disc(path: &Path) -> Result<Disc, String> {
     let fail = |what: &Path, error: std::io::Error| format!("{}: {error}", what.display());
     let extension = path
@@ -48,17 +49,22 @@ pub fn open_disc(path: &Path) -> Result<Disc, String> {
         .and_then(|extension| extension.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
+    if extension == "chd" {
+        return crate::chd_image::open(path);
+    }
     let (cue, folder) = match extension.as_str() {
         "cue" => {
             let text = fs::read(path).map_err(|error| fail(path, error))?;
             let cue = disc::parse_cue(&String::from_utf8_lossy(&text))?;
             (cue, path.parent())
         }
-        "iso" => {
+        // A lone file is one data track. Audio tracks need a sheet.
+        "iso" | "bin" => {
+            let sector_size = if extension == "iso" { 2048 } else { 2352 };
             let track = CueTrack {
                 number: 1,
                 audio: false,
-                sector_size: 2048,
+                sector_size,
                 pregap: 0,
                 index0: None,
                 index1: 0,
@@ -69,7 +75,7 @@ pub fn open_disc(path: &Path) -> Result<Disc, String> {
             };
             (vec![file], None)
         }
-        _ => return Err("Only .cue and .iso discs are supported for now".to_owned()),
+        _ => return Err("Only .cue, .bin, .iso and .chd discs are supported".to_owned()),
     };
 
     let mut files = Vec::new();
@@ -105,6 +111,12 @@ mod tests {
         assert_eq!(sector[100], 2);
         assert!(!disc.read(2, &mut sector));
         drop(disc);
+
+        let mut lone = open_disc(&folder.join("a.bin")).unwrap();
+        assert_eq!(lone.length(), 2);
+        assert!(lone.read(1, &mut sector));
+        assert_eq!(sector[100], 2);
+        drop(lone);
         fs::remove_dir_all(folder).unwrap();
     }
 }

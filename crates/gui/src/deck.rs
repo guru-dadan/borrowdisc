@@ -8,6 +8,8 @@ pub struct Disc {
     pub cheat: bool,
     /// File name in the games folder. The sample discs have none.
     pub file: Option<String>,
+    /// The files of every disc of a multi-disc game, else empty.
+    pub set: Vec<String>,
 }
 
 impl Disc {
@@ -23,6 +25,23 @@ impl Disc {
             name: name.to_owned(),
             cheat,
             file: (name != file).then(|| file.to_owned()),
+            set: Vec::new(),
+        }
+    }
+
+    /// A multi-disc game from its list, with the first disc out of the case.
+    pub fn from_playlist(list: &str, discs: Vec<String>) -> Self {
+        let mut disc = Self::from_file_name(list);
+        disc.file = discs.first().cloned();
+        disc.set = discs;
+        disc
+    }
+
+    /// Another disc of the same game.
+    pub fn other(&self, number: usize) -> Self {
+        Self {
+            file: self.set.get(number).cloned(),
+            ..self.clone()
         }
     }
 }
@@ -194,6 +213,19 @@ mod tests {
         assert_eq!(deck.step(), 3);
         assert_eq!(deck.toggle_lid(true), Effect::CloseLid);
         assert_eq!(deck.step(), 4);
+    }
+
+    #[test]
+    fn the_next_disc_of_a_game_is_swapped_in() {
+        let files = vec!["a.cue".to_owned(), "b.cue".to_owned()];
+        let first = Disc::from_playlist("Saga.m3u", files);
+        assert_eq!(first.file.as_deref(), Some("a.cue"));
+        let mut deck = Deck::default();
+        deck.insert(first.clone());
+        assert_eq!(deck.toggle_lid(false), Effect::Boot);
+        deck.insert(first.other(1));
+        assert_eq!(deck.toggle_lid(true), Effect::CloseLid);
+        assert_eq!(deck.running.unwrap().file.as_deref(), Some("b.cue"));
     }
 
     #[test]

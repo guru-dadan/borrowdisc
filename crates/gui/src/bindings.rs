@@ -12,7 +12,7 @@ pub const ANALOG: usize = 16;
 pub const PORTS: usize = 2;
 
 /// Keys the window uses itself.
-pub const RESERVED_KEYS: [Key; 4] = [Key::L, Key::F5, Key::F8, Key::Escape];
+pub const RESERVED_KEYS: [Key; 6] = [Key::L, Key::T, Key::F5, Key::F8, Key::F11, Key::Escape];
 
 /// Name in the file, name on screen, and the switch bit (none for Analog).
 pub const ACTIONS: [(&str, &str, u16); COUNT] = [
@@ -96,6 +96,8 @@ impl PadButton {
 pub struct Bindings {
     pub keys: [Option<Key>; COUNT],
     pub pad: [Option<PadButton>; COUNT],
+    /// The gamepad buttons the player chose, as opposed to the defaults.
+    pub chosen: [bool; COUNT],
 }
 
 impl Default for Bindings {
@@ -140,7 +142,11 @@ impl Default for Bindings {
             B::Mode,
         ]
         .map(|button| Some(PadButton::Standard(button)));
-        Self { keys, pad }
+        Self {
+            keys,
+            pad,
+            chosen: [false; COUNT],
+        }
     }
 }
 
@@ -155,10 +161,13 @@ impl Bindings {
 
     /// Gives a gamepad button to an action, taking it away from any other.
     pub fn set_pad(&mut self, action: usize, button: PadButton) {
-        for other in &mut self.pad {
-            other.take_if(|bound| *bound == button);
+        for (other, chosen) in self.pad.iter_mut().zip(&mut self.chosen) {
+            if other.take_if(|bound| *bound == button).is_some() {
+                *chosen = false;
+            }
         }
         self.pad[action] = Some(button);
+        self.chosen[action] = true;
     }
 }
 
@@ -191,7 +200,8 @@ impl Ports {
             for (action, (name, ..)) in ACTIONS.iter().enumerate() {
                 let key = bindings.keys[action].map_or("", |key| key.name());
                 let pad = bindings.pad[action].map_or_else(String::new, PadButton::name);
-                text.push_str(&format!("{}.{name}={key},{pad}\n", port + 1));
+                let mark = if bindings.chosen[action] { "*" } else { "" };
+                text.push_str(&format!("{}.{name}={key},{pad}{mark}\n", port + 1));
             }
         }
         text
@@ -214,7 +224,15 @@ impl Ports {
             let action = ACTIONS.iter().position(|(known, ..)| *known == name);
             if let (Some(action), Some((key, pad))) = (action, rest.rsplit_once(',')) {
                 ports.0[port].keys[action] = Key::from_name(key.trim());
-                ports.0[port].pad[action] = PadButton::from_name(pad.trim());
+                let (pad, marked) = match pad.trim().strip_suffix('*') {
+                    Some(pad) => (pad, true),
+                    None => (pad.trim(), false),
+                };
+                let pad = PadButton::from_name(pad);
+                // Files from before the mark: anything changed was chosen.
+                ports.0[port].chosen[action] =
+                    pad.is_some() && (marked || pad != Ports::default().0[port].pad[action]);
+                ports.0[port].pad[action] = pad;
             }
         }
         ports
@@ -229,6 +247,8 @@ mod tests {
     fn bindings_survive_being_written_out() {
         let mut ports = Ports::default();
         ports.0[0].set_pad(4, PadButton::Raw(65_537));
+        // The same button as the default still counts as chosen.
+        ports.0[0].set_pad(5, PadButton::Standard(Button::East));
         ports.set_key(1, 5, Key::Comma);
         assert_eq!(Ports::from_text(&ports.to_text()), ports);
     }

@@ -4,6 +4,7 @@
 //! there, never next to the program or in the repository.
 
 mod cards;
+mod chd_image;
 mod controls;
 mod image;
 mod location;
@@ -12,6 +13,7 @@ mod states;
 pub use image::open_disc;
 pub use location::{choose_folder, data_folder_in, needs_choice, suggested_folder};
 
+use borrowdisc_core::disc::parse_cue;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -68,21 +70,47 @@ impl DataDir {
         self.root.join("games")
     }
 
+    /// The discs an `.m3u` list names, in the games folder.
+    pub fn playlist(&self, name: &str) -> Vec<String> {
+        let text = fs::read(self.games_dir().join(name)).unwrap_or_default();
+        String::from_utf8_lossy(&text)
+            .trim_start_matches('\u{FEFF}')
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// File names of the disc images in the games folder, sorted. A `.cue`
-    /// stands for its tracks, so `.bin` files are not listed.
+    /// stands for its tracks and an `.m3u` for its discs, so what they name is
+    /// not listed on its own.
     pub fn games(&self) -> io::Result<Vec<String>> {
         let mut names = Vec::new();
+        let mut named = Vec::new();
         for entry in fs::read_dir(self.games_dir())? {
             let path = entry?.path();
-            let disc = path.extension().is_some_and(|extension| {
-                ["cue", "iso", "chd"]
-                    .iter()
-                    .any(|known| extension.eq_ignore_ascii_case(known))
-            });
-            if let Some(name) = path.file_name().filter(|_| disc && path.is_file()) {
+            let Some(name) = path.file_name().filter(|_| path.is_file()) else {
+                continue;
+            };
+            let extension = path.extension().unwrap_or_default().to_ascii_lowercase();
+            if extension == "cue" {
+                let text = fs::read(&path).unwrap_or_default();
+                let sheet = parse_cue(&String::from_utf8_lossy(&text)).unwrap_or_default();
+                named.extend(sheet.into_iter().map(|file| file.name.to_lowercase()));
+            }
+            if extension == "m3u" {
+                let list = self.playlist(&name.to_string_lossy());
+                named.extend(list.into_iter().map(|disc| disc.to_lowercase()));
+            }
+            if ["cue", "iso", "chd", "bin", "m3u"]
+                .iter()
+                .any(|known| extension == *known)
+            {
                 names.push(name.to_string_lossy().into_owned());
             }
         }
+        names.retain(|name| !named.contains(&name.to_lowercase()));
         names.sort();
         Ok(names)
     }
@@ -178,12 +206,26 @@ mod tests {
     }
 
     #[test]
-    fn games_lists_disc_images_only() {
-        let temp = Temp::new("games");
-        for name in ["b.CUE", "b.bin", "a.iso", "notes.txt"] {
+    fn a_playlist_stands_for_its_discs() {
+        let temp = Temp::new("playlist");
+        for name in ["one.iso", "two.iso", "other.iso"] {
             fs::write(temp.0.games_dir().join(name), "").unwrap();
         }
-        assert_eq!(temp.0.games().unwrap(), ["a.iso", "b.CUE"]);
+        let list = "\u{FEFF}# my game\r\none.iso\r\n\r\nTwo.iso\r\n";
+        fs::write(temp.0.games_dir().join("game.m3u"), list).unwrap();
+        assert_eq!(temp.0.playlist("game.m3u"), ["one.iso", "Two.iso"]);
+        assert_eq!(temp.0.games().unwrap(), ["game.m3u", "other.iso"]);
+    }
+
+    #[test]
+    fn games_lists_disc_images_only() {
+        let temp = Temp::new("games");
+        for name in ["b.bin", "c.bin", "a.iso", "notes.txt"] {
+            fs::write(temp.0.games_dir().join(name), "").unwrap();
+        }
+        let sheet = "FILE \"B.bin\" BINARY\n TRACK 01 MODE2/2352\n  INDEX 01 00:00:00\n";
+        fs::write(temp.0.games_dir().join("b.CUE"), sheet).unwrap();
+        assert_eq!(temp.0.games().unwrap(), ["a.iso", "b.CUE", "c.bin"]);
     }
 
     #[test]

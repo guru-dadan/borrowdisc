@@ -45,6 +45,16 @@ without that click. Linux needs `curl`.
 On Windows, close other BorrowDisc windows first. A file that an antivirus
 or another program is holding is waited for, for up to a minute.
 
+## Discs
+
+Put disc images in the `games` folder: `.cue` with its `.bin` files, `.chd`,
+`.iso`, or a `.bin` alone (read as a single data track, so without CD music).
+
+For a game on several discs, add a text file such as `My Game.m3u` with one
+file name per line, in disc order. The shelf then shows one case, and **Disc
+1**, **Disc 2** under the console take the other discs out of it. Change discs
+as on the console: pick the disc, then close the lid.
+
 ## Controls
 
 The console has two controller ports, each with a DualShock. The first
@@ -63,12 +73,15 @@ starts as controller 1; the table shows its defaults.
 | Analog mode | A | Guide button, if the system passes it on |
 | Open or close the lid | L | |
 | Save state, load state | F5, F8 | |
+| Theater mode: a large screen under the menu | T (Esc leaves) | |
+| Full screen | F11 (Esc leaves) | |
 
 Click **Controls** for a drawing of each controller: click a button on it to
 give it another key or gamepad button, or set all gamepad buttons one after
 another. Buttons held down light up. The choice is kept
-in `controls.ini` in the data folder. L, F5, F8 and Esc are taken by the
-window.
+in `controls.ini` in the data folder. L, T, F5, F8, F11 and Esc are taken by
+the window. A green dot or name is a button you set, grey is a default, red
+has nothing.
 
 The sticks and L3, R3 work in analog mode. Many games switch it on by
 themselves; otherwise press A or the **Analog** button at the top. Rumble

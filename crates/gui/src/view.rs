@@ -473,13 +473,23 @@ pub fn shelf(
                 // Room for the outline of the first cover.
                 ui.add_space(0.0);
                 for disc in discs {
-                    if shelf_item(ui, disc, in_deck == Some(disc), height - 120.0) {
+                    if shelf_item(
+                        ui,
+                        disc,
+                        in_deck.is_some_and(|d| same_game(d, disc)),
+                        height - 120.0,
+                    ) {
                         picked = Some(disc.clone());
                     }
                 }
             });
         });
     picked
+}
+
+/// Any disc of a multi-disc game marks its case on the shelf.
+fn same_game(a: &Disc, b: &Disc) -> bool {
+    a.name == b.name && a.set == b.set
 }
 
 fn shelf_item(ui: &mut Ui, disc: &Disc, selected: bool, art_height: f32) -> bool {

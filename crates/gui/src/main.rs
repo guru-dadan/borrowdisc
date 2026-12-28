@@ -48,6 +48,8 @@ enum Action {
     SaveState,
     LoadState,
     ShowControls,
+    ToggleFullscreen,
+    ToggleTheater,
 }
 
 /// What the data folder holds, read at start and on request.
@@ -60,6 +62,15 @@ struct Library {
 }
 
 impl Library {
+    /// The shelf entry for a file in the games folder.
+    fn disc(&self, file: &str) -> Disc {
+        let list = file.to_ascii_lowercase().ends_with(".m3u");
+        match &self.data {
+            Some(data) if list => Disc::from_playlist(file, data.playlist(file)),
+            _ => Disc::from_file_name(file),
+        }
+    }
+
     fn scan() -> Self {
         let Some(data) = DataDir::default_location() else {
             return Self {
@@ -124,6 +135,9 @@ struct App {
     input: input::Input,
     /// Whether the window that changes the controls is up.
     controls_open: bool,
+    toggle_fullscreen: bool,
+    /// The screen takes the whole window below the header.
+    theater: bool,
     controls: controls::Controls,
     next_frame: Instant,
     /// When a memory card last changed without being written to disk.
@@ -157,6 +171,8 @@ impl App {
             audio: None,
             input: input::Input::new(),
             controls_open: false,
+            toggle_fullscreen: false,
+            theater: false,
             controls: controls::Controls::default(),
             next_frame: Instant::now(),
             unsaved_cards: [None; 2],
@@ -308,6 +324,9 @@ impl App {
             Action::SaveState => self.save_state(),
             Action::LoadState => self.load_state(),
             Action::ShowControls => self.controls_open = true,
+            // The window reports back what it is, so nothing is kept here.
+            Action::ToggleFullscreen => self.toggle_fullscreen = true,
+            Action::ToggleTheater => self.theater = !self.theater,
             Action::CheckUpdate => self.updater = update::Updater::check(true),
             Action::Update(version) => self.updater.download(version),
             Action::Rescan => {
@@ -443,7 +462,9 @@ impl App {
                     .size(13.0)
                     .color(theme::MUTED),
             );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // A narrow window takes a second row instead of covering the title.
+            let layout = egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true);
+            ui.with_layout(layout, |ui| {
                 let mut add = |ui: &mut egui::Ui, label: &str, enabled: bool, action: Action| {
                     if view::tool_button(ui, label, enabled) {
                         actions.push(action);
@@ -467,8 +488,8 @@ impl App {
                         };
                         add(ui, label, true, Action::ToggleAnalog(1));
                     }
-                    add(ui, "Load state (F8)", true, Action::LoadState);
-                    add(ui, "Save state (F5)", true, Action::SaveState);
+                    add(ui, "Load (F8)", true, Action::LoadState);
+                    add(ui, "Save (F5)", true, Action::SaveState);
                 }
                 add(
                     ui,
@@ -478,6 +499,7 @@ impl App {
                 );
                 add(ui, "Data folder", true, Action::OpenFolder);
                 add(ui, "Controls", true, Action::ShowControls);
+                add(ui, "Full screen", true, Action::ToggleFullscreen);
                 add(ui, "Rescan", true, Action::Rescan);
                 let bios = matches!(self.library.bios, Some(Ok(_)));
                 add(ui, "Boot BIOS", bios, Action::Boot);
@@ -599,11 +621,12 @@ impl App {
         ui.spacing_mut().item_spacing.y = 8.0;
 
         // Room under the console for the caption and the button.
-        const BELOW: f32 = 112.0;
-        let room = ui.available_size() - egui::vec2(4.0, BELOW);
+        let discs = self.deck.disc.as_ref().map_or(0, |disc| disc.set.len());
+        let below: f32 = if discs > 1 { 156.0 } else { 112.0 };
+        let room = ui.available_size() - egui::vec2(4.0, below);
         let fit = room / view::CONSOLE;
         let scale = fit.x.min(fit.y).clamp(0.3, 1.2);
-        let spare = (ui.available_height() - view::CONSOLE.y * scale - BELOW).max(0.0);
+        let spare = (ui.available_height() - view::CONSOLE.y * scale - below).max(0.0);
         ui.add_space(spare / 2.0);
         if view::console(ui, &self.deck, scale) {
             actions.push(Action::ToggleLid);
@@ -614,6 +637,20 @@ impl App {
             None => "The deck is empty".to_owned(),
         };
         ui.label(egui::RichText::new(text).size(15.0).color(theme::MUTED));
+        // The other discs of a multi-disc game, taken from the same case.
+        if let Some(disc) = self.deck.disc.as_ref().filter(|_| discs > 1) {
+            ui.horizontal(|ui| {
+                let width = 76.0 * discs as f32;
+                ui.add_space((ui.available_width() - width).max(0.0) / 2.0);
+                for number in 0..discs {
+                    let inside = disc.file.as_ref() == disc.set.get(number);
+                    let label = format!("Disc {}", number + 1);
+                    if ui.selectable_label(inside, label).clicked() && !inside {
+                        actions.push(Action::Insert(disc.other(number)));
+                    }
+                }
+            });
+        }
         ui.add_space(6.0);
         let label = if self.deck.lid_open {
             "Close lid"
@@ -627,6 +664,21 @@ impl App {
         }
     }
 
+    /// Only the television, with the way back under its left corner.
+    fn theater_page(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        const BELOW: f32 = 48.0;
+        let height = (ui.available_height() - BELOW).max(300.0);
+        let size = egui::vec2(ui.available_width(), height);
+        let (screen, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        self.screen(ui, screen, actions);
+        ui.add_space(8.0);
+        let button = view::button("← Back", theme::INK, egui::Color32::WHITE)
+            .min_size(egui::vec2(120.0, 40.0));
+        if ui.add(button).on_hover_text("Hotkey: T or Esc").clicked() {
+            actions.push(Action::ToggleTheater);
+        }
+    }
+
     /// Everything fits the window; only a very small one scrolls.
     fn page(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         const GAP: f32 = 16.0;
@@ -635,6 +687,10 @@ impl App {
         self.header(ui, actions);
         self.update_notice(ui, actions);
         ui.add_space(GAP);
+        if self.theater {
+            self.theater_page(ui, actions);
+            return;
+        }
         view::step_bar(ui, self.deck.step());
         ui.add_space(GAP);
 
@@ -647,12 +703,25 @@ impl App {
         let mut deck = row;
         deck.set_left(row.right() - deck_width);
         self.screen(ui, screen, actions);
+        // In the corner of the television, as on a video player.
+        let corner = screen.right_bottom() - egui::vec2(22.0, 22.0);
+        let place = egui::Rect::from_min_max(corner - egui::vec2(110.0, 34.0), corner);
+        let button = view::button("Theater (T)", theme::CARD_ON_SCREEN, theme::ON_SCREEN);
+        // A child, so the row keeps its place for what comes under it.
+        let builder = egui::UiBuilder::new().max_rect(place);
+        if ui
+            .new_child(builder)
+            .add_sized(place.size(), button)
+            .clicked()
+        {
+            actions.push(Action::ToggleTheater);
+        }
         self.deck_column(ui, deck, actions);
 
         ui.add_space(GAP);
         let samples = self.library.games.is_empty();
         let hint = if samples {
-            "Sample discs. Put your own .cue or .iso files in the games folder."
+            "Sample discs. Put your own .cue, .chd, .bin or .iso files in the games folder."
         } else {
             ""
         };
@@ -662,7 +731,7 @@ impl App {
             self.library
                 .games
                 .iter()
-                .map(|file| Disc::from_file_name(file))
+                .map(|file| self.library.disc(file))
                 .collect()
         };
         if let Some(disc) = view::shelf(ui, &discs, self.deck.disc.as_ref(), hint, shelf) {
@@ -744,7 +813,20 @@ impl eframe::App for App {
         if hotkeys && ui.input(|input| input.key_pressed(egui::Key::L)) {
             actions.push(Action::ToggleLid);
         }
+        let fullscreen = ui.input(|input| input.viewport().fullscreen.unwrap_or(false));
+        if fullscreen && hotkeys && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+            actions.push(Action::ToggleFullscreen);
+        }
+        if !fullscreen
+            && self.theater
+            && hotkeys
+            && ui.input(|input| input.key_pressed(egui::Key::Escape))
+        {
+            actions.push(Action::ToggleTheater);
+        }
         for (key, action) in [
+            (egui::Key::T, Action::ToggleTheater),
+            (egui::Key::F11, Action::ToggleFullscreen),
             (egui::Key::F5, Action::SaveState),
             (egui::Key::F8, Action::LoadState),
         ] {
@@ -752,13 +834,23 @@ impl eframe::App for App {
                 actions.push(action);
             }
         }
-        let frame = egui::Frame::NONE.fill(theme::PAGE).inner_margin(24);
-        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-            ui.visuals_mut().override_text_color = Some(theme::INK);
-            egui::ScrollArea::vertical()
-                .auto_shrink(false)
-                .show(ui, |ui| self.page(ui, &mut actions));
-        });
+        // Full screen shows nothing but the television.
+        if fullscreen {
+            let frame = egui::Frame::NONE.fill(theme::SCREEN);
+            egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+                // The frame of the panel falls outside the window.
+                let rect = ui.max_rect().expand(10.0);
+                self.screen(ui, rect, &mut actions);
+            });
+        } else {
+            let frame = egui::Frame::NONE.fill(theme::PAGE).inner_margin(24);
+            egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+                ui.visuals_mut().override_text_color = Some(theme::INK);
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, |ui| self.page(ui, &mut actions));
+            });
+        }
         if self.controls_open
             && self
                 .controls
@@ -772,6 +864,10 @@ impl eframe::App for App {
                 self.apply(action);
             }
             ui.ctx().request_repaint();
+        }
+        if std::mem::take(&mut self.toggle_fullscreen) {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fullscreen));
         }
     }
 }

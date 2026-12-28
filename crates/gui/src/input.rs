@@ -160,6 +160,8 @@ impl Input {
 
     /// Starts waiting for every gamepad button of a controller in turn.
     pub fn capture_all(&mut self, port: usize) {
+        // Only what is pressed from here on shows as set.
+        self.ports.0[port].chosen = [false; ACTIONS.len()];
         self.capture = Some(Capture {
             port,
             action: 0,
