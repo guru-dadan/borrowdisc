@@ -17,6 +17,8 @@ pub struct Prefs {
     /// Whether a memory card is in each slot.
     pub cards: [bool; 2],
     pub state_slot: u8,
+    /// Whether the cheat scanner window is open.
+    pub cheat_scanner: bool,
 }
 
 impl Default for Prefs {
@@ -29,6 +31,7 @@ impl Default for Prefs {
             muted: false,
             cards: [true; 2],
             state_slot: 1,
+            cheat_scanner: false,
         }
     }
 }
@@ -57,10 +60,11 @@ impl Prefs {
             state_slot: number("state_slot")
                 .filter(|slot| (1..=STATE_SLOTS).contains(slot))
                 .unwrap_or(default.state_slot),
+            cheat_scanner: yes("cheat_scanner", default.cheat_scanner),
         }
     }
 
-    fn values(&self) -> [(&'static str, String); 8] {
+    fn values(&self) -> [(&'static str, String); 9] {
         let yes = |on: bool| if on { "yes" } else { "no" }.to_owned();
         [
             ("stretch", yes(self.stretch)),
@@ -71,6 +75,7 @@ impl Prefs {
             ("card1", yes(self.cards[0])),
             ("card2", yes(self.cards[1])),
             ("state_slot", self.state_slot.to_string()),
+            ("cheat_scanner", yes(self.cheat_scanner)),
         ]
     }
 

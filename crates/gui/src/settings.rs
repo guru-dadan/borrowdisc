@@ -169,6 +169,12 @@ fn system(ui: &mut Ui, prefs: &mut Prefs, about: &About, changes: &mut Changes) 
             ui.selectable_value(&mut prefs.state_slot, slot, format!("Slot {slot}"));
         }
     });
+    ui.separator();
+    ui.checkbox(&mut prefs.cheat_scanner, "Cheat scanner window");
+    ui.label(
+        RichText::new("Lists the codes of a GameShark disc while the console runs it.")
+            .color(theme::MUTED),
+    );
     changes.prefs = *prefs != before;
 }
 

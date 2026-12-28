@@ -53,6 +53,13 @@ picture and whether to start in full screen, **Audio** the volume, **System**
 the BIOS, the memory cards and the save state slot, and **Folders and update**
 the data folder and new versions. The choices are kept in `settings.ini`.
 
+**System** can also open the **cheat scanner**, a window that lists the codes of
+a GameShark disc while the console runs it: open the disc's list of games, pick
+a game, then copy it or save it to the `cheats` folder. If a game on your disc
+is another release than the codes were made for, a shift in hexadecimal moves
+every address. It has been tried with a disc running CDX 3; others may store
+their list differently.
+
 ## Discs
 
 Put disc images in the `games` folder: `.cue` with its `.bin` files, `.chd`,

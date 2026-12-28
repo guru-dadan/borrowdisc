@@ -112,6 +112,11 @@ impl Bus {
         self.ram.len() == RAM_SIZE && self.gpu.has_its_memory() && self.spu.has_its_memory()
     }
 
+    /// The main memory, for tools that only look at it.
+    pub fn ram(&self) -> &[u8] {
+        &self.ram
+    }
+
     pub fn new() -> Self {
         Self {
             ram: vec![0; RAM_SIZE].into_boxed_slice(),

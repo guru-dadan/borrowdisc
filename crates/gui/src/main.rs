@@ -5,10 +5,12 @@
 
 mod audio;
 mod bindings;
+mod cheats;
 mod controls;
 mod deck;
 mod input;
 mod prefs;
+mod scanner;
 mod settings;
 mod setup;
 mod theme;
@@ -140,6 +142,7 @@ struct App {
     settings_open: bool,
     settings: settings::Settings,
     prefs: prefs::Prefs,
+    scanner: scanner::Scanner,
     toggle_fullscreen: bool,
     /// The screen takes the whole window below the header.
     theater: bool,
@@ -177,6 +180,7 @@ impl App {
             settings_open: false,
             settings: settings::Settings::default(),
             prefs: prefs::Prefs::default(),
+            scanner: scanner::Scanner::default(),
             toggle_fullscreen: false,
             theater: false,
             next_frame: Instant::now(),
@@ -989,6 +993,18 @@ impl eframe::App for App {
                 self.apply(action);
             }
             ui.ctx().request_repaint();
+        }
+        if self.prefs.cheat_scanner {
+            let data = self.library.data.as_ref();
+            if !self.scanner.show(ui.ctx(), self.system.as_ref(), data) {
+                self.prefs.cheat_scanner = false;
+                if let Some(data) = data
+                    && let Err(error) = self.prefs.save(data)
+                {
+                    self.error = Some(format!("Settings: {error}"));
+                }
+                ui.ctx().request_repaint();
+            }
         }
         if std::mem::take(&mut self.toggle_fullscreen) {
             ui.ctx()
