@@ -180,6 +180,11 @@ impl Gpu {
         self.frames
     }
 
+    /// The whole video memory, 1024 by 512 pixels.
+    pub fn vram(&self) -> &[u16] {
+        &self.vram
+    }
+
     pub fn vram_pixel(&self, x: usize, y: usize) -> u16 {
         self.vram[(y % VRAM_HEIGHT) * VRAM_WIDTH + x % VRAM_WIDTH]
     }

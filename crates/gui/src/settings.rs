@@ -176,6 +176,11 @@ fn system(ui: &mut Ui, prefs: &mut Prefs, about: &About, changes: &mut Changes) 
         RichText::new("Lists the codes of a GameShark disc while the console runs it.")
             .color(theme::MUTED),
     );
+    ui.checkbox(&mut prefs.viewer, "Memory and register viewer window");
+    ui.label(
+        RichText::new("Shows the memory, video memory and registers of the running console.")
+            .color(theme::MUTED),
+    );
     changes.prefs = *prefs != before;
 }
 

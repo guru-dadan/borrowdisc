@@ -98,7 +98,7 @@ Status: intro BIOS SCPH-1001 menghasilkan suara (direkam lewat CLI `--audio`). `
 Debugger sederhana (disassembler, step, breakpoint) sebaiknya sudah dibuat sejak Fase 1 di CLI. Fase ini membawanya ke GUI.
 
 - [ ] Debugger CPU: breakpoint exec/read/write, register, call stack
-- [ ] Penampil memori, VRAM, dan register hardware
+- [x] Penampil memori, VRAM, dan register hardware (jendela sendiri, dari Settings; register yang ditampilkan: CPU, COP0, IRQ, DMA, timer, GPU, CD-ROM, dan sebagian SPU)
 - [ ] Log perintah GPU dan CD-ROM
 - [ ] GDB server
 - [ ] Scripting (Lua)

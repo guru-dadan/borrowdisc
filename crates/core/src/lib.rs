@@ -12,6 +12,7 @@ pub mod dma;
 pub mod exe;
 pub mod gpu;
 pub mod gte;
+pub mod inspect;
 pub mod irq;
 pub mod mdec;
 pub mod sio;

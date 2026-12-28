@@ -19,6 +19,7 @@ mod setup;
 mod theme;
 mod update;
 mod view;
+mod viewer;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -171,6 +172,7 @@ struct App {
     meter: journal::Meter,
     scanner: scanner::Scanner,
     memory: memory::Manager,
+    viewer: viewer::Viewer,
     toggle_fullscreen: bool,
     /// The screen takes the whole window below the header.
     theater: bool,
@@ -213,6 +215,7 @@ impl App {
             meter: journal::Meter::default(),
             scanner: scanner::Scanner::default(),
             memory: memory::Manager::default(),
+            viewer: viewer::Viewer::default(),
             toggle_fullscreen: false,
             theater: false,
             next_frame: Instant::now(),
@@ -1164,6 +1167,11 @@ impl eframe::App for App {
         }
         if self.prefs.memory_manager {
             self.manage_cards(ui.ctx());
+        }
+        if self.prefs.viewer && !self.viewer.show(ui.ctx(), self.system.as_ref()) {
+            self.prefs.viewer = false;
+            self.save_prefs();
+            ui.ctx().request_repaint();
         }
         if self.error != self.logged_error {
             if let Some(error) = &self.error {

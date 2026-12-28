@@ -213,6 +213,16 @@ impl Cdrom {
         self.disc = from.disc.take();
     }
 
+    /// For the debugging tools: the mode, the interrupt waiting and the sector
+    /// under the head.
+    pub(crate) fn peek(&self) -> [(&'static str, u32); 3] {
+        [
+            ("Mode", u32::from(self.mode)),
+            ("Interrupt", u32::from(self.interrupt)),
+            ("Sector", self.position),
+        ]
+    }
+
     pub fn state(&self) -> DriveState {
         if self.lid_open {
             DriveState::Open

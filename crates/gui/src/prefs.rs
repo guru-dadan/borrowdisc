@@ -21,6 +21,8 @@ pub struct Prefs {
     pub cheat_scanner: bool,
     /// Whether the memory card manager is open.
     pub memory_manager: bool,
+    /// Whether the memory and register viewer is open.
+    pub viewer: bool,
 }
 
 impl Default for Prefs {
@@ -35,6 +37,7 @@ impl Default for Prefs {
             state_slot: 1,
             cheat_scanner: false,
             memory_manager: false,
+            viewer: false,
         }
     }
 }
@@ -65,10 +68,11 @@ impl Prefs {
                 .unwrap_or(default.state_slot),
             cheat_scanner: yes("cheat_scanner", default.cheat_scanner),
             memory_manager: yes("memory_manager", default.memory_manager),
+            viewer: yes("viewer", default.viewer),
         }
     }
 
-    fn values(&self) -> [(&'static str, String); 10] {
+    fn values(&self) -> [(&'static str, String); 11] {
         let yes = |on: bool| if on { "yes" } else { "no" }.to_owned();
         [
             ("stretch", yes(self.stretch)),
@@ -81,6 +85,7 @@ impl Prefs {
             ("state_slot", self.state_slot.to_string()),
             ("cheat_scanner", yes(self.cheat_scanner)),
             ("memory_manager", yes(self.memory_manager)),
+            ("viewer", yes(self.viewer)),
         ]
     }
 

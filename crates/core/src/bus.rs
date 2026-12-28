@@ -57,9 +57,9 @@ pub struct BusError;
 pub struct Bus {
     ram: Box<[u8]>,
     #[serde(with = "serde_big_array::BigArray")]
-    scratchpad: [u8; SCRATCHPAD_SIZE],
+    pub(crate) scratchpad: [u8; SCRATCHPAD_SIZE],
     #[serde(skip)]
-    bios: Box<[u8]>,
+    pub(crate) bios: Box<[u8]>,
     /// Placeholder backing store for I/O registers that are not emulated yet:
     /// reads return the last value written.
     #[serde(with = "serde_big_array::BigArray")]
@@ -71,8 +71,8 @@ pub struct Bus {
     pub sio: Sio,
     pub spu: Spu,
     pub mdec: Mdec,
-    timers: Timers,
-    dma: Dma,
+    pub(crate) timers: Timers,
+    pub(crate) dma: Dma,
     /// CPU cycles until the sound transfer under way ends, or zero.
     spu_dma_left: u32,
 }

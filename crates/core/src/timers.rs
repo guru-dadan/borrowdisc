@@ -127,6 +127,12 @@ impl Timers {
         }
     }
 
+    /// Counter, mode and target of a timer, leaving the reached flags set.
+    pub(crate) fn peek(&self, n: usize) -> [u32; 3] {
+        let timer = &self.timers[n];
+        [timer.counter, timer.mode, timer.target].map(u32::from)
+    }
+
     /// `offset` is relative to 0x1F801100.
     pub fn read(&mut self, offset: u32) -> u32 {
         let Some(timer) = self.timers.get_mut((offset >> 4) as usize) else {
