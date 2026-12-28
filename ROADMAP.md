@@ -80,7 +80,7 @@ Status: byte status `cdrom/disc-swap` sama dengan log konsol asli (baris terakhi
 
 **Selesai kalau:** game komersial (salinan milik sendiri) bisa dimainkan dari awal dengan suara dan FMV.
 
-Status: intro BIOS SCPH-1001 menghasilkan suara (direkam lewat CLI `--audio`). `spu/memory-transfer` lulus semua (lama transfer DMA suara masih perkiraan, dan DMA kanal lain masih instan). Di menu BIOS satu frame butuh sekitar 16 ms di PC pengembang, sehingga suara bisa tersendat di layar seberat itu (urusan Fase 8). Metal Slug X tidak memakai XA maupun CD-DA pada bagian yang dicoba.
+Status: intro BIOS SCPH-1001 menghasilkan suara (direkam lewat CLI `--audio`). `spu/memory-transfer` lulus semua (lama transfer DMA suara masih perkiraan, dan DMA kanal lain masih instan). Di menu BIOS satu frame butuh sekitar 16 ms di PC pengembang, sehingga suara bisa tersendat di layar seberat itu (urusan Fase 8). Metal Slug X tidak memakai XA maupun CD-DA pada bagian yang dicoba. Crash Bandicoot: Warped (NTSC-U) berjalan tanpa jendela dari logo, demo, dan cutscene pembuka sampai warp room dengan gambar benar; satu frame butuh sekitar 10 ms di core cepat PC pengembang dan 18 ms di core hemat daya (batasnya 16,7 ms), sehingga PC yang lebih lemah masih akan tersendat (urusan Fase 8). XA terdecode dari sektor disc itu, tetapi belum terdengar diputar oleh gamenya.
 
 ## Fase 6: Kenyamanan pemain
 

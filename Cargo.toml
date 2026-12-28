@@ -5,11 +5,16 @@ default-members = ["crates/gui"]
 members = ["crates/core", "crates/cli", "crates/data", "crates/gui"]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/guru-dadan/borrowdisc"
 publish = false
+
+# The emulator is one hot loop across crates, so optimise it as a whole.
+[profile.release]
+lto = "fat"
+codegen-units = 1
 
 # Unoptimised emulation is too slow to use, even while developing.
 [profile.dev.package.borrowdisc-core]

@@ -23,6 +23,8 @@ struct Queue {
     /// Position between the first two queued frames.
     phase: f64,
     playing: bool,
+    /// Times the sound stopped for lack of samples.
+    dry: u32,
 }
 
 impl Queue {
@@ -32,6 +34,7 @@ impl Queue {
             step: f64::from(SAMPLE_RATE) / f64::from(device_rate),
             phase: 0.0,
             playing: false,
+            dry: 0,
         }
     }
 
@@ -46,6 +49,7 @@ impl Queue {
     fn next(&mut self) -> [f32; 2] {
         self.playing |= self.frames.len() >= CUSHION;
         if !self.playing || self.frames.len() < 2 {
+            self.dry += u32::from(self.playing);
             self.playing = false;
             return [0.0; 2];
         }
@@ -96,6 +100,13 @@ impl Audio {
         })
     }
 
+    /// Times the sound ran dry since the last call.
+    pub fn take_dry(&self) -> u32 {
+        self.queue
+            .lock()
+            .map_or(0, |mut queue| std::mem::take(&mut queue.dry))
+    }
+
     pub fn push(&self, samples: &[i16]) {
         if let Ok(mut queue) = self.queue.lock() {
             queue.push(samples);
@@ -144,6 +155,10 @@ mod tests {
         assert_eq!(queue.next(), [0.0; 2]);
         queue.push(&vec![16384; 2 * CUSHION]);
         assert_eq!(queue.next(), [0.5; 2]);
+        for _ in 0..2 * CUSHION {
+            queue.next();
+        }
+        assert_eq!(queue.dry, 1);
     }
 
     #[test]

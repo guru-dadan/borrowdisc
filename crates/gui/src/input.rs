@@ -45,6 +45,8 @@ pub struct Input {
     /// The rumble playing on each port, and the motor strengths it was made
     /// for.
     rumble: [Option<(Effect, [u8; 2])>; PORTS],
+    /// Gamepads that came or went, for the log.
+    news: Vec<String>,
 }
 
 impl Input {
@@ -55,6 +57,7 @@ impl Input {
             gilrs: Gilrs::new().ok(),
             pads: [None; PORTS],
             rumble: [None, None],
+            news: Vec::new(),
         }
     }
 
@@ -77,17 +80,27 @@ impl Input {
         for (port, slot) in self.pads.iter_mut().enumerate() {
             if slot.is_some_and(|id| gilrs.connected_gamepad(id).is_none()) {
                 *slot = None;
+                self.news
+                    .push(format!("gamepad of controller {} unplugged", port + 1));
                 self.rumble[port] = None;
             }
         }
-        for (id, _) in gilrs.gamepads() {
+        for (id, pad) in gilrs.gamepads() {
             if !self.pads.contains(&Some(id))
-                && let Some(slot) = self.pads.iter_mut().find(|slot| slot.is_none())
+                && let Some(port) = self.pads.iter().position(Option::is_none)
             {
-                *slot = Some(id);
+                self.pads[port] = Some(id);
+                let name = pad.name();
+                self.news
+                    .push(format!("gamepad {name} is controller {}", port + 1));
             }
         }
         pressed
+    }
+
+    /// What happened to the gamepads since the last call.
+    pub fn take_news(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.news)
     }
 
     fn gamepad(&self, port: usize) -> Option<Gamepad<'_>> {

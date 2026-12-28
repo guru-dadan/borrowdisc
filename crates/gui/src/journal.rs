@@ -2,8 +2,8 @@
 
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
-use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// A log that has grown past this is set aside and a new one begun.
 const LOG_LIMIT: u64 = 1 << 20;
@@ -55,6 +55,122 @@ pub fn screenshot(root: &Path, size: [usize; 2], rgba: &[u8]) -> io::Result<Stri
     Ok(name)
 }
 
+/// Records panics in the log: a window program has no console that would show
+/// them.
+pub fn log_panics(root: PathBuf) {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        // Nothing is created before the user has chosen where the data goes.
+        if root.is_dir() {
+            let _ = log(&root, &format!("crash: {panic}").replace('\n', " "));
+        }
+        before(panic);
+    }));
+}
+
+/// Frames further apart than this are not one run of the console: it was
+/// paused.
+const PAUSED: Duration = Duration::from_millis(500);
+const WINDOW: Duration = Duration::from_secs(2);
+/// Speeds below the first count as slow until they are back above the second.
+const SLOW: f64 = 0.95;
+const FINE: f64 = 0.98;
+/// Sound that runs dry is reported at most this often.
+const SOUND_REPORT: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Copy, Default)]
+struct Span {
+    /// Time on the console.
+    played: Duration,
+    /// Time on the clock.
+    passed: Duration,
+    /// Time spent emulating.
+    work: Duration,
+    frames: u32,
+}
+
+struct Slow {
+    time: Duration,
+    worst: f64,
+}
+
+/// Watches whether the console keeps its speed and its sound.
+#[derive(Default)]
+pub struct Meter {
+    last: Option<(Instant, Duration)>,
+    span: Span,
+    slow: Option<Slow>,
+    dry: u32,
+    since_dry_report: Duration,
+}
+
+impl Meter {
+    /// Takes one frame, that started at `start`, lasts `length` on the console
+    /// and took `work` to emulate, and the times the sound ran dry since the
+    /// frame before. Returns what is worth a line in the log.
+    pub fn frame(
+        &mut self,
+        start: Instant,
+        length: Duration,
+        work: Duration,
+        dry: u32,
+    ) -> Vec<String> {
+        let mut lines = Vec::new();
+        let Some((before, played)) = self.last.replace((start, length)) else {
+            return lines;
+        };
+        let passed = start.saturating_duration_since(before);
+        if passed >= PAUSED {
+            // The sound ran out because nothing was running.
+            self.span = Span::default();
+            return lines;
+        }
+        self.span.played += played;
+        self.span.passed += passed;
+        self.span.work += work;
+        self.span.frames += 1;
+        self.dry += dry;
+        self.since_dry_report += passed;
+        if self.dry > 0 && self.since_dry_report >= SOUND_REPORT {
+            lines.push(format!("sound ran dry {} times", self.dry));
+            self.dry = 0;
+            self.since_dry_report = Duration::ZERO;
+        }
+        if self.span.passed < WINDOW {
+            return lines;
+        }
+        let span = std::mem::take(&mut self.span);
+        let speed = span.played.as_secs_f64() / span.passed.as_secs_f64();
+        let cost = span.work.as_secs_f64() * 1000.0 / f64::from(span.frames);
+        match &mut self.slow {
+            None if speed < SLOW => {
+                lines.push(format!(
+                    "slow: {:.0}% speed, {cost:.1} ms per frame",
+                    speed * 100.0
+                ));
+                self.slow = Some(Slow {
+                    time: span.passed,
+                    worst: speed,
+                });
+            }
+            Some(slow) if speed < FINE => {
+                slow.time += span.passed;
+                slow.worst = slow.worst.min(speed);
+            }
+            Some(slow) => {
+                lines.push(format!(
+                    "full speed again after {} s, the worst was {:.0}%",
+                    slow.time.as_secs(),
+                    slow.worst * 100.0
+                ));
+                self.slow = None;
+            }
+            None => {}
+        }
+        lines
+    }
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -103,6 +219,33 @@ mod tests {
         let saved = fs::read(root.join("screenshots").join(first)).unwrap();
         assert_eq!(&saved[1..4], b"PNG");
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn slowness_is_reported_once_and_pauses_are_not() {
+        let mut meter = Meter::default();
+        let mut time = Instant::now();
+        let length = Duration::from_millis(16);
+        let mut run = |frames: u32, apart: u64, dry: u32| {
+            let mut lines = Vec::new();
+            for _ in 0..frames {
+                time += Duration::from_millis(apart);
+                lines.extend(meter.frame(time, length, length, dry));
+            }
+            lines
+        };
+        assert!(run(300, 16, 0).is_empty());
+        // Half speed, for several windows.
+        let slowed = run(300, 32, 0);
+        assert_eq!(slowed.len(), 1, "{slowed:?}");
+        assert!(slowed[0].starts_with("slow: "));
+        let back = run(300, 16, 0);
+        assert_eq!(back.len(), 1, "{back:?}");
+        assert!(back[0].starts_with("full speed again"));
+        // A pause, after which the sound had run out.
+        assert!(run(1, 5000, 1).is_empty());
+        assert!(run(700, 16, 0).is_empty());
+        assert_eq!(run(1, 16, 3), ["sound ran dry 3 times"]);
     }
 
     #[test]

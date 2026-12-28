@@ -167,6 +167,8 @@ struct App {
     logged_error: Option<String>,
     settings: settings::Settings,
     prefs: prefs::Prefs,
+    /// Speed and sound, for the log.
+    meter: journal::Meter,
     scanner: scanner::Scanner,
     memory: memory::Manager,
     toggle_fullscreen: bool,
@@ -208,6 +210,7 @@ impl App {
             logged_error: None,
             settings: settings::Settings::default(),
             prefs: prefs::Prefs::default(),
+            meter: journal::Meter::default(),
             scanner: scanner::Scanner::default(),
             memory: memory::Manager::default(),
             toggle_fullscreen: false,
@@ -256,6 +259,7 @@ impl App {
         let (Some(system), Some(data)) = (&mut self.system, &self.library.data) else {
             return;
         };
+        let mut saved = Vec::new();
         for (slot, unsaved) in self.unsaved_cards.iter_mut().enumerate() {
             let Some(card) = &mut system.bus.sio.cards[slot] else {
                 continue;
@@ -265,7 +269,10 @@ impl App {
             }
             if unsaved.is_some_and(|changed| changed.elapsed() >= pause) {
                 match data.save_card(slot, card) {
-                    Ok(()) => *unsaved = None,
+                    Ok(()) => {
+                        *unsaved = None;
+                        saved.push(slot);
+                    }
                     Err(error) => {
                         // Try again after another pause.
                         *unsaved = Some(Instant::now());
@@ -273,6 +280,9 @@ impl App {
                     }
                 }
             }
+        }
+        for slot in saved {
+            self.log(&format!("memory card {} saved", slot + 1));
         }
     }
 
@@ -448,6 +458,7 @@ impl App {
     }
 
     fn notify(&mut self, text: &str) {
+        self.log(&format!("{text} (disc: {})", self.disc_name()));
         self.notice = Some((text.to_owned(), Instant::now()));
     }
 
@@ -552,6 +563,17 @@ impl App {
         // Losing console output must not stop the emulator.
         let _ = std::io::stdout().write_all(&text);
         length
+    }
+
+    /// Logs when the console falls behind or the sound breaks up.
+    fn watch_speed(&mut self, start: Instant, length: Duration) {
+        if self.system.is_none() {
+            return;
+        }
+        let dry = self.audio.as_ref().map_or(0, Audio::take_dry);
+        for line in self.meter.frame(start, length, start.elapsed(), dry) {
+            self.log(&format!("{line} (disc: {})", self.disc_name()));
+        }
     }
 
     fn update_texture(&mut self, ctx: &egui::Context) {
@@ -1007,6 +1029,9 @@ impl eframe::App for App {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        for line in self.input.take_news() {
+            self.log(&line);
+        }
         if self.updater.poll() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -1031,7 +1056,9 @@ impl eframe::App for App {
                     }
                 }
             }
+            let start = Instant::now();
             let length = self.emulate_frame();
+            self.watch_speed(start, length);
             if let Some(system) = &self.system {
                 for port in 0..bindings::PORTS {
                     self.input.rumble(port, system.bus.sio.motors(port));
@@ -1152,6 +1179,9 @@ impl eframe::App for App {
 }
 
 fn main() -> ExitCode {
+    if let Some(data) = DataDir::default_location() {
+        journal::log_panics(data.root().to_owned());
+    }
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1280.0, 860.0])
         .with_min_inner_size([960.0, 640.0])
