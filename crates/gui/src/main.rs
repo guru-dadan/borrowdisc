@@ -11,6 +11,7 @@ mod deck;
 mod games;
 mod input;
 mod journal;
+mod memory;
 mod prefs;
 mod scanner;
 mod settings;
@@ -167,6 +168,7 @@ struct App {
     settings: settings::Settings,
     prefs: prefs::Prefs,
     scanner: scanner::Scanner,
+    memory: memory::Manager,
     toggle_fullscreen: bool,
     /// The screen takes the whole window below the header.
     theater: bool,
@@ -207,6 +209,7 @@ impl App {
             settings: settings::Settings::default(),
             prefs: prefs::Prefs::default(),
             scanner: scanner::Scanner::default(),
+            memory: memory::Manager::default(),
             toggle_fullscreen: false,
             theater: false,
             next_frame: Instant::now(),
@@ -636,6 +639,46 @@ impl App {
                 // Saved when the page was opened.
                 (false, true) => *port = None,
                 _ => {}
+            }
+        }
+    }
+
+    fn manage_cards(&mut self, ctx: &egui::Context) {
+        let Some(data) = &self.library.data else {
+            return;
+        };
+        let open = self.memory.show(ctx, data);
+        if self.memory.pending() {
+            // What the game has written goes to disk first, or the change
+            // would be made on an old card.
+            self.save_cards(Duration::ZERO);
+            if self.unsaved_cards.iter().any(Option::is_some) {
+                self.memory.refuse();
+            } else if let Some(data) = &self.library.data {
+                let written = self.memory.apply(data);
+                self.read_cards_again(written);
+            }
+            ctx.request_repaint();
+        }
+        if !open {
+            self.prefs.memory_manager = false;
+            self.save_prefs();
+            ctx.request_repaint();
+        }
+    }
+
+    /// Puts changed cards back into a running console, which sees them as
+    /// newly inserted.
+    fn read_cards_again(&mut self, slots: [bool; 2]) {
+        let (Some(system), Some(data)) = (&mut self.system, &self.library.data) else {
+            return;
+        };
+        for (slot, port) in system.bus.sio.cards.iter_mut().enumerate() {
+            if slots[slot] && port.is_some() {
+                match data.load_card(slot) {
+                    Ok(card) => *port = Some(card),
+                    Err(error) => self.error = Some(format!("Memory card {}: {error}", slot + 1)),
+                }
             }
         }
     }
@@ -1091,6 +1134,9 @@ impl eframe::App for App {
                 }
                 ui.ctx().request_repaint();
             }
+        }
+        if self.prefs.memory_manager {
+            self.manage_cards(ui.ctx());
         }
         if self.error != self.logged_error {
             if let Some(error) = &self.error {

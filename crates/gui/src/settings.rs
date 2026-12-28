@@ -162,6 +162,7 @@ fn system(ui: &mut Ui, prefs: &mut Prefs, about: &About, changes: &mut Changes) 
     for (slot, inside) in prefs.cards.iter_mut().enumerate() {
         ui.checkbox(inside, format!("Card in slot {}", slot + 1));
     }
+    ui.checkbox(&mut prefs.memory_manager, "Memory card manager window");
     ui.separator();
     ui.label("Save state slot, for Save (F5) and Load (F8)");
     ui.horizontal(|ui| {

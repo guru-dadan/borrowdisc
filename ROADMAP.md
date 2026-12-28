@@ -86,6 +86,7 @@ Status: intro BIOS SCPH-1001 menghasilkan suara (direkam lewat CLI `--audio`). `
 
 - [x] Save state (termasuk status tutup dan disc aktif; satu slot per disc)
 - [x] Analog dan DualShock dengan getar (protokol diuji dengan unit test; belum dicoba dengan game dan stik fisik)
+- [x] Pengelola memory card di jendela sendiri: salin, pindah, hapus, impor `.mcs`/`.psv`, buka `.gme`/`.vmp` (`.psv` dan `.vmp` belum dicoba dengan file asli)
 - [x] Format disc tambahan (CHD, ISO, M3U untuk multi-disc; CHD baru diuji dengan file kecil buatan test, belum dengan hasil `chdman`)
 - [x] Pengaturan, daftar game, fullscreen
 - [x] Rilis pertama untuk Windows

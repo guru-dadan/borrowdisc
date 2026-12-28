@@ -8,6 +8,7 @@ mod chd_image;
 mod controls;
 mod image;
 mod location;
+pub mod saves;
 mod states;
 
 pub use image::open_disc;
