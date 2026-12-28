@@ -74,13 +74,13 @@ Status: byte status `cdrom/disc-swap` sama dengan log konsol asli (baris terakhi
 ## Fase 5: Audio dan video
 
 - [ ] SPU: 24 voice, ADPCM, ADSR, reverb (sudah ditulis di `core` dan diputar di GUI; belum dibandingkan dengan konsol asli)
-- [ ] CD-DA dan XA audio (sudah ditulis; CD-DA jalan di CD Player BIOS, XA baru diuji dengan unit test, maju/mundur cepat belum ada)
+- [ ] CD-DA dan XA audio (sudah ditulis; CD-DA jalan di CD Player BIOS; XA dan maju/mundur cepat baru diuji dengan unit test)
 - [x] MDEC (FMV) (test `mdec` dari ps1-tests menghasilkan gambar yang benar; beberapa piksel masih beda satu tingkat dari konsol asli, dan decoding masih instan)
-- [ ] Sinkronisasi audio dan video
+- [ ] Sinkronisasi audio dan video (frame diatur mengikuti suara, kecepatan putar dikoreksi paling banyak 0,5%, clock video NTSC sudah benar; belum dinilai dengan telinga saat bermain)
 
 **Selesai kalau:** game komersial (salinan milik sendiri) bisa dimainkan dari awal dengan suara dan FMV.
 
-Status: intro BIOS SCPH-1001 menghasilkan suara (direkam lewat CLI `--audio`). `spu/memory-transfer` lulus kecuali dua test timing, karena transfer DMA masih instan.
+Status: intro BIOS SCPH-1001 menghasilkan suara (direkam lewat CLI `--audio`). `spu/memory-transfer` lulus semua (lama transfer DMA suara masih perkiraan, dan DMA kanal lain masih instan). Di menu BIOS satu frame butuh sekitar 16 ms di PC pengembang, sehingga suara bisa tersendat di layar seberat itu (urusan Fase 8). Metal Slug X tidak memakai XA maupun CD-DA pada bagian yang dicoba.
 
 ## Fase 6: Kenyamanan pemain
 

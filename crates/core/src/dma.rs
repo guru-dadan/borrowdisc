@@ -67,6 +67,11 @@ impl Default for Dma {
 }
 
 impl Dma {
+    /// Whether a transfer was started on the channel and has not ended.
+    pub fn busy(&self, n: usize) -> bool {
+        self.channels[n].chcr & CHCR_START != 0
+    }
+
     fn master_flag(&self) -> bool {
         self.dicr & (1 << 15) != 0 || (self.dicr & (1 << 23) != 0 && self.dicr & 0x7F00_0000 != 0)
     }

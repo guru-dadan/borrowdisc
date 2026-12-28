@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 
 use borrowdisc_core::cdrom::DriveState;
 use borrowdisc_core::disc::Disc as Image;
+use borrowdisc_core::spu::SAMPLE_RATE;
 use borrowdisc_core::system::System;
 use borrowdisc_data::{BiosChoice, DataDir, open_disc};
 use eframe::egui;
@@ -34,6 +35,7 @@ use crate::audio::Audio;
 use crate::deck::{Deck, Disc, Effect, Phase};
 
 /// UNVERIFIED for PAL: games are paced at the NTSC rate (psx-spx: 59.826 Hz).
+/// How long to wait when a frame made no sound to measure it by.
 const FRAME_TIME: Duration = Duration::from_nanos(16_715_000);
 /// A game saves sector by sector: the card file is written once it pauses.
 const CARD_PAUSE: Duration = Duration::from_secs(1);
@@ -116,6 +118,16 @@ fn find_bios(data: &DataDir) -> Result<PathBuf, String> {
             names.join(", ")
         )),
     }
+}
+
+/// The time the console took to make this stereo sound. A PAL frame is longer
+/// than an NTSC one, and pacing by the sound covers both.
+fn duration_of(samples: &[i16]) -> Duration {
+    let frames = samples.len() / 2;
+    if frames == 0 {
+        return FRAME_TIME;
+    }
+    Duration::from_secs_f64(frames as f64 / f64::from(SAMPLE_RATE))
 }
 
 fn boot(bios: &Path) -> Result<System, String> {
@@ -517,23 +529,26 @@ impl App {
         self.system.is_some() && self.shown == Page::Play
     }
 
-    fn emulate_frame(&mut self) {
+    /// Runs one frame of the console and returns how long it lasts there.
+    fn emulate_frame(&mut self) -> Duration {
         let Some(system) = &mut self.system else {
-            return;
+            return FRAME_TIME;
         };
         system.run_frame();
         let mut samples = system.bus.spu.take_samples();
+        let length = duration_of(&samples);
         self.prefs.apply_volume(&mut samples);
         if let Some(audio) = &self.audio {
             audio.push(&samples);
         }
         self.save_cards(CARD_PAUSE);
         let Some(system) = &mut self.system else {
-            return;
+            return length;
         };
         let text = system.take_tty();
         // Losing console output must not stop the emulator.
         let _ = std::io::stdout().write_all(&text);
+        length
     }
 
     fn update_texture(&mut self, ctx: &egui::Context) {
@@ -684,6 +699,10 @@ impl App {
                 };
                 add(ui, label, true, Action::ToggleAnalog(1));
             }
+        }
+        // In theater mode the way out is the Back button.
+        if !self.theater {
+            add(ui, "Theater (T)", true, Action::ToggleTheater);
         }
         add(ui, "Full screen", true, Action::ToggleFullscreen);
     }
@@ -896,7 +915,7 @@ impl App {
         let mut screen = row;
         screen.set_right(row.right() - deck_width - GAP);
         // A narrow window needs a second row of buttons.
-        let bar_height = if screen.width() < 760.0 { 80.0 } else { 44.0 };
+        let bar_height = if screen.width() < 1160.0 { 80.0 } else { 44.0 };
         let bar = egui::Rect::from_min_max(
             egui::pos2(screen.left(), screen.bottom() - bar_height + 6.0),
             screen.right_bottom(),
@@ -907,15 +926,8 @@ impl App {
         self.screen(ui, screen, actions);
         // In the corner of the television, as on a video player.
         let corner = screen.right_bottom() - egui::vec2(22.0, 22.0);
-        let place = egui::Rect::from_min_max(corner - egui::vec2(110.0, 34.0), corner);
-        let button = view::button("Theater (T)", theme::CARD_ON_SCREEN, theme::ON_SCREEN);
-        // A child, so the row keeps its place for what comes under it.
-        let builder = egui::UiBuilder::new().max_rect(place);
-        if ui
-            .new_child(builder)
-            .add_sized(place.size(), button)
-            .clicked()
-        {
+        let place = egui::Rect::from_min_max(corner - egui::vec2(44.0, 34.0), corner);
+        if view::theater_button(ui, place) {
             actions.push(Action::ToggleTheater);
         }
         let builder = egui::UiBuilder::new()
@@ -976,15 +988,16 @@ impl eframe::App for App {
                     }
                 }
             }
-            self.emulate_frame();
+            let length = self.emulate_frame();
             if let Some(system) = &self.system {
                 for port in 0..bindings::PORTS {
                     self.input.rumble(port, system.bus.sio.motors(port));
                 }
             }
             self.update_texture(ctx);
-            // Do not try to catch up after a stall.
-            self.next_frame = (self.next_frame + FRAME_TIME).max(now);
+            // A late frame is made up for, a stall of several is not.
+            let earliest = now.checked_sub(length).unwrap_or(now);
+            self.next_frame = (self.next_frame + length).max(earliest);
         }
         ctx.request_repaint_after(self.next_frame.saturating_duration_since(Instant::now()));
     }

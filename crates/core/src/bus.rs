@@ -35,6 +35,12 @@ const SPU_START: u32 = IO_BASE + 0xC00;
 const SPU_END: u32 = IO_BASE + 0x1000;
 const CACHE_CONTROL: u32 = 0xFFFE_0130;
 
+/// What a word of a sliced sound transfer takes.
+// UNVERIFIED: psx-spx gives 4 cycles but calls the figure unknown. The bounds
+// of ps1-tests `spu/memory-transfer`, which passes on a console, ask for 6.4
+// to 68 cycles.
+const SPU_CYCLES_PER_WORD: u32 = 16;
+
 /// Access width in bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Width {
@@ -67,6 +73,8 @@ pub struct Bus {
     pub mdec: Mdec,
     timers: Timers,
     dma: Dma,
+    /// CPU cycles until the sound transfer under way ends, or zero.
+    spu_dma_left: u32,
 }
 
 fn read_le(memory: &[u8], offset: usize, width: Width) -> u32 {
@@ -132,6 +140,7 @@ impl Bus {
             mdec: Mdec::default(),
             timers: Timers::default(),
             dma: Dma::default(),
+            spu_dma_left: 0,
         }
     }
 
@@ -155,6 +164,15 @@ impl Bus {
         self.cdrom.tick(cycles, &mut self.irq);
         self.sio.tick(cycles, &mut self.irq);
         self.spu.tick(cycles, &mut self.irq, &mut self.cdrom.audio);
+        if self.spu_dma_left != 0 {
+            self.spu_dma_left = self.spu_dma_left.saturating_sub(cycles);
+            if self.spu_dma_left == 0 {
+                if self.dma.complete(dma::SPU) {
+                    self.irq.raise(irq::DMA);
+                }
+                self.run_dma();
+            }
+        }
     }
 
     /// Reads a naturally aligned value.
@@ -299,6 +317,10 @@ impl Bus {
                 if self.dma.write(offset, value << shift, mask) {
                     self.irq.raise(irq::DMA);
                 }
+                // The program may have stopped the sound transfer.
+                if !self.dma.busy(dma::SPU) {
+                    self.spu_dma_left = 0;
+                }
                 self.run_dma();
             }
             TIMER_START..TIMER_END if shift == 0 => {
@@ -312,10 +334,11 @@ impl Bus {
 
     /// Runs every DMA channel that was started. Transfers finish instantly.
     fn run_dma(&mut self) {
-        while let Some(n) = self
-            .dma
-            .ready(|n| n != dma::MDEC_OUT || self.mdec.output_requested())
-        {
+        while let Some(n) = self.dma.ready(|n| match n {
+            dma::MDEC_OUT => self.mdec.output_requested(),
+            dma::SPU => self.spu_dma_left == 0,
+            _ => true,
+        }) {
             match n {
                 dma::MDEC_IN => self.dma_mdec_in(),
                 // Waits for more data if the decoder runs dry.
@@ -323,7 +346,16 @@ impl Bus {
                 dma::MDEC_OUT => {}
                 dma::GPU => self.dma_gpu(),
                 dma::CDROM => self.dma_cdrom(),
-                dma::SPU => self.dma_spu(),
+                dma::SPU => {
+                    self.dma_spu();
+                    // In slices the CPU runs between the blocks, so the
+                    // transfer takes time; a burst stops the CPU instead.
+                    let channel = self.dma.channels[dma::SPU];
+                    if channel.sync_mode() == 1 {
+                        self.spu_dma_left = channel.words().saturating_mul(SPU_CYCLES_PER_WORD);
+                        continue;
+                    }
+                }
                 dma::OTC => self.dma_ordering_table(),
                 // The other devices are not emulated: the data is dropped.
                 _ => {}
@@ -529,6 +561,26 @@ mod tests {
             .unwrap();
         // The channel is no longer busy.
         assert_eq!(bus.read(IO_BASE + 0x0A8, Width::Word), Ok(0x401));
+    }
+
+    #[test]
+    fn a_sliced_sound_transfer_ends_later() {
+        let mut bus = Bus::new();
+        bus.write(IO_BASE + 0x0F0, Width::Word, 0x0008_0000)
+            .unwrap();
+        bus.write(IO_BASE + 0x0F4, Width::Word, 1 << 23 | 1 << 20)
+            .unwrap();
+        // Two blocks of four words, from RAM.
+        bus.write(IO_BASE + 0x0C4, Width::Word, 2 << 16 | 4)
+            .unwrap();
+        bus.write(IO_BASE + 0x0C8, Width::Word, 0x0100_0201)
+            .unwrap();
+        bus.tick(8 * SPU_CYCLES_PER_WORD - 1);
+        assert_eq!(bus.read(IO_BASE + 0x0C8, Width::Word), Ok(0x0100_0201));
+        assert_eq!(bus.irq.status & irq::DMA, 0);
+        bus.tick(1);
+        assert_eq!(bus.read(IO_BASE + 0x0C8, Width::Word), Ok(0x0000_0201));
+        assert_eq!(bus.irq.status & irq::DMA, irq::DMA);
     }
 
     #[test]

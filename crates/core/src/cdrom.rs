@@ -68,6 +68,12 @@ const CONTENTS_DELAY: u32 = SPIN_UP_DELAY / 2;
 // bit still set on the first Getstat after opening, but not for how long.
 const SPIN_DOWN_DELAY: u32 = CPU_CLOCK_HZ / 4;
 
+/// Sectors passed over after each one played, per step of the scan speed.
+// UNVERIFIED: psx-spx gives no figure, only that sending the command again
+// makes it faster.
+const SCAN_SKIP: u32 = 8;
+const FASTEST_SCAN: i8 = 4;
+
 /// Submode bits of a sector that goes to the audio decoder: audio and real time.
 const SUBMODE_XA: u8 = 0x44;
 
@@ -85,6 +91,15 @@ enum Activity {
     Idle,
     Reading,
     Playing,
+    /// Playing while skipping, forward for a positive speed. Kept last, so
+    /// that states saved without it still load.
+    Scanning(i8),
+}
+
+impl Activity {
+    fn plays(self) -> bool {
+        matches!(self, Self::Playing | Self::Scanning(_))
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -345,7 +360,7 @@ impl Cdrom {
         let mut stat = match self.activity {
             Activity::Idle => 0,
             Activity::Reading => STAT_READ,
-            Activity::Playing => STAT_PLAY,
+            Activity::Playing | Activity::Scanning(_) => STAT_PLAY,
         };
         if self.motor || self.spin_down > 0 {
             stat |= STAT_MOTOR;
@@ -419,7 +434,7 @@ impl Cdrom {
         };
         let known = matches!(
             command,
-            0x01..=0x03 | 0x06..=0x16 | 0x19..=0x1C | 0x1E
+            0x01..=0x16 | 0x19..=0x1C | 0x1E
         );
         if !known {
             return self.fail(ERROR_COMMAND);
@@ -428,7 +443,7 @@ impl Cdrom {
             return self.fail(ERROR_COUNT);
         }
         // These need a disc that is ready to be read.
-        let needs_disc = matches!(command, 0x03 | 0x06 | 0x07 | 0x10..=0x16 | 0x1B | 0x1E);
+        let needs_disc = matches!(command, 0x03..=0x07 | 0x10..=0x16 | 0x1B | 0x1E);
         if needs_disc && !self.ready() {
             return self.fail(ERROR_NOT_READY);
         }
@@ -440,6 +455,8 @@ impl Cdrom {
             }
             0x02 => self.set_location(&parameters),
             0x03 => self.play(parameters.first().copied()),
+            0x04 => self.scan(1),
+            0x05 => self.scan(-1),
             0x06 | 0x1B => {
                 self.motor = true;
                 self.acknowledge();
@@ -513,7 +530,7 @@ impl Cdrom {
                 self.send(INT_ACK, bytes);
             }
             0x10 => {
-                if self.activity == Activity::Playing {
+                if self.activity.plays() {
                     return self.fail(ERROR_NOT_READY);
                 }
                 self.send(INT_ACK, self.last_header.to_vec());
@@ -572,6 +589,45 @@ impl Cdrom {
         self.acknowledge();
     }
 
+    /// Fast forward and backward, which only work on a disc that is playing.
+    /// `Play` returns to normal speed where the scan has got to.
+    fn scan(&mut self, direction: i8) {
+        let speed = match self.activity {
+            Activity::Playing => 0,
+            Activity::Scanning(speed) => speed,
+            _ => return self.fail(ERROR_NOT_READY),
+        };
+        let faster = if speed.signum() == direction {
+            (speed + direction).clamp(-FASTEST_SCAN, FASTEST_SCAN)
+        } else {
+            direction
+        };
+        self.activity = Activity::Scanning(faster);
+        self.acknowledge();
+    }
+
+    /// Moves the head on after a sector has been played.
+    fn advance(&mut self) {
+        let Activity::Scanning(speed) = self.activity else {
+            self.position += 1;
+            return;
+        };
+        let skip = SCAN_SKIP * u32::from(speed.unsigned_abs());
+        if speed > 0 {
+            self.position += 1 + skip;
+            return;
+        }
+        // Backward ends in normal play at the start of the first track.
+        let start = self.disc.as_ref().and_then(|d| d.tracks().first());
+        let start = start.map_or(0, |track| track.start);
+        if self.position.saturating_sub(start) <= skip {
+            self.position = start;
+            self.activity = Activity::Playing;
+        } else {
+            self.position -= skip;
+        }
+    }
+
     fn play_next_sector(&mut self) {
         self.read_delay = self.sector_delay();
         let mut sector = Box::new([0; SECTOR_SIZE]);
@@ -592,9 +648,11 @@ impl Cdrom {
             return self.send(INT_END, vec![stat]);
         }
         let position = self.position;
-        self.position += 1;
-        // A data track is silent.
-        if track.audio {
+        let scanning = matches!(self.activity, Activity::Scanning(_));
+        self.advance();
+        // A data track is silent. So is a scan: psx-spx calls its sound very
+        // muffled and almost inaudible.
+        if track.audio && !scanning {
             self.audio.push_cdda(&sector);
         }
         if self.mode & MODE_REPORT != 0 {

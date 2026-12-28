@@ -86,6 +86,25 @@ pub fn button(label: &str, fill: Color32, color: Color32) -> egui::Button<'stati
     egui::Button::new(label).fill(fill).corner_radius(round(12))
 }
 
+/// The wide rectangle of video players, at `place` on the screen. It takes
+/// no room from the layout.
+pub fn theater_button(ui: &mut Ui, place: Rect) -> bool {
+    let button = egui::Button::new("")
+        .fill(CARD_ON_SCREEN)
+        .corner_radius(round(10));
+    // A child, so the row keeps its place for what comes under it.
+    let mut child = ui.new_child(UiBuilder::new().max_rect(place));
+    let response = child
+        .add_sized(place.size(), button)
+        .on_hover_text("Theater (T)");
+    let icon = Rect::from_center_size(place.center(), vec2(22.0, 14.0));
+    let stroke = Stroke::new(2.0, ON_SCREEN);
+    child
+        .painter()
+        .rect_stroke(icon, round(3), stroke, StrokeKind::Middle);
+    response.clicked()
+}
+
 /// A quiet button that only shows its background under the pointer.
 pub fn tool_button(ui: &mut Ui, label: &str, enabled: bool) -> bool {
     let color = if enabled { INK } else { MUTED };

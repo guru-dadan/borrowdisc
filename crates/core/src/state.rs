@@ -10,7 +10,7 @@ use crate::system::System;
 
 const MAGIC: &[u8; 4] = b"BDSV";
 /// Changes whenever the layout of the machine does; the test below notices.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 const HEADER: usize = MAGIC.len() + 4 + 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,6 +178,6 @@ mod tests {
     #[test]
     fn the_layout_matches_the_format_number() {
         let length = System::without_bios().save_state().len();
-        assert_eq!((FORMAT, length), (2, 3_155_409));
+        assert_eq!((FORMAT, length), (3, 3_155_410));
     }
 }

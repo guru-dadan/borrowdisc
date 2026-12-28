@@ -253,6 +253,46 @@ fn play_sends_the_track_to_the_audio_output() {
 }
 
 #[test]
+fn forward_skips_and_play_returns_to_normal_speed() {
+    let mut drive = Drive::new(music());
+    drive.command(0x04, &[]);
+    let (interrupt, bytes) = drive.response();
+    assert_eq!(
+        (interrupt, bytes[1]),
+        (INT_ERROR, ERROR_NOT_READY),
+        "not playing"
+    );
+
+    drive.command(0x03, &[]);
+    drive.response();
+    drive.command(0x04, &[]);
+    assert_eq!(drive.response().0, INT_ACK);
+    let before = drive.cdrom.position;
+    drive.cdrom.tick(SECTOR_DELAY, &mut drive.irq);
+    assert_eq!(drive.cdrom.position, before + 1 + SCAN_SKIP);
+
+    drive.command(0x03, &[]);
+    drive.response();
+    let before = drive.cdrom.position;
+    drive.cdrom.tick(SECTOR_DELAY, &mut drive.irq);
+    assert_eq!(drive.cdrom.position, before + 1);
+}
+
+#[test]
+fn backward_ends_in_play_at_the_first_track() {
+    let mut drive = Drive::new(music());
+    drive.command(0x03, &[]);
+    drive.response();
+    drive.command(0x05, &[]);
+    drive.response();
+    for _ in 0..3 {
+        drive.cdrom.tick(SECTOR_DELAY, &mut drive.irq);
+    }
+    assert!(matches!(drive.cdrom.activity, Activity::Playing));
+    assert!(drive.cdrom.position < 4);
+}
+
+#[test]
 fn mute_silences_and_demute_restores() {
     let mut drive = Drive::new(music());
     drive.command(0x03, &[]);

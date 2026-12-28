@@ -13,10 +13,14 @@ use crate::timers::VideoEvents;
 pub const VRAM_WIDTH: usize = 1024;
 pub const VRAM_HEIGHT: usize = 512;
 
-/// The video clock is 11/7 of the CPU clock, so time is kept in sevenths of a
-/// video cycle.
-const CLOCK_NUMERATOR: u32 = 11;
-const CLOCK_DENOMINATOR: u32 = 7;
+/// Video cycles per CPU cycle are `numerator / CLOCK_DENOMINATOR`, so time is
+/// kept in those parts of a video cycle. PAL: 11/7. NTSC: 53.693175 MHz over
+/// 33.8688 MHz.
+// UNVERIFIED: a console keeps the clock of its own region whatever the output
+// mode; here the mode picks it, which is the same for a game of that region.
+const CLOCK_DENOMINATOR: u32 = 451_584;
+const PAL_NUMERATOR: u64 = 709_632;
+const NTSC_NUMERATOR: u64 = 715_909;
 
 /// A finished picture in RGBA, row by row.
 pub struct Frame {
@@ -90,9 +94,9 @@ pub struct Gpu {
     irq_edge: bool,
 
     // Video timing.
-    clock: u32,
+    clock: u64,
     line: u32,
-    dot_clock: u32,
+    dot_clock: u64,
     frames: u64,
 }
 
@@ -389,13 +393,18 @@ impl Gpu {
     /// Advances video timing by `cycles` CPU cycles.
     pub fn tick(&mut self, cycles: u32, irq: &mut Irq) -> VideoEvents {
         let (lines, per_line) = if self.pal() { (314, 3406) } else { (263, 3413) };
-        let per_line = per_line * CLOCK_DENOMINATOR;
-        let elapsed = cycles * CLOCK_NUMERATOR;
+        let per_line = u64::from(per_line * CLOCK_DENOMINATOR);
+        let numerator = if self.pal() {
+            PAL_NUMERATOR
+        } else {
+            NTSC_NUMERATOR
+        };
+        let elapsed = u64::from(cycles) * numerator;
         let mut events = VideoEvents::default();
 
         self.dot_clock += elapsed;
-        let per_dot = self.dot_divider() * CLOCK_DENOMINATOR;
-        events.dots = self.dot_clock / per_dot;
+        let per_dot = u64::from(self.dot_divider() * CLOCK_DENOMINATOR);
+        events.dots = (self.dot_clock / per_dot) as u32;
         self.dot_clock %= per_dot;
 
         self.clock += elapsed;
@@ -460,5 +469,30 @@ impl Gpu {
             height,
             rgba,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// CPU cycles from one vertical blank to the next.
+    fn frame_cycles(gpu: &mut Gpu) -> u32 {
+        let mut irq = Irq::default();
+        while !gpu.tick(1, &mut irq).vblank_started {}
+        let mut cycles = 1;
+        while !gpu.tick(1, &mut irq).vblank_started {
+            cycles += 1;
+        }
+        cycles
+    }
+
+    #[test]
+    fn a_frame_lasts_as_long_as_on_the_console() {
+        let mut gpu = Gpu::default();
+        // 33.8688 MHz at 59.826 Hz, then at 49.761 Hz.
+        assert!(frame_cycles(&mut gpu).abs_diff(566_122) < 100);
+        gpu.display_mode = 0x08;
+        assert!(frame_cycles(&mut gpu).abs_diff(680_630) < 100);
     }
 }

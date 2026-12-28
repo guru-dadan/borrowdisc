@@ -11,6 +11,9 @@ use cpal::{FromSample, SampleFormat, SizedSample};
 const CUSHION: usize = SAMPLE_RATE as usize / 20;
 /// The most that waits to be played, so that the sound cannot lag (150 ms).
 const LIMIT: usize = SAMPLE_RATE as usize * 3 / 20;
+/// How far the speed may bend to keep the queue at its cushion: too little to
+/// hear, enough to take up the difference between two clocks.
+const BEND: f64 = 0.005;
 
 /// Samples on their way to the device, resampled to its rate.
 struct Queue {
@@ -48,11 +51,14 @@ impl Queue {
         }
         let (from, to) = (self.frames[0], self.frames[1]);
         let at = self.phase as f32;
+        // A queue that fills up is played a little faster, one that runs dry
+        // a little slower.
+        let off = (self.frames.len() as f64 / CUSHION as f64 - 1.0).clamp(-1.0, 1.0);
         let frame = std::array::from_fn(|side| {
             let from = f32::from(from[side]);
             (from + (f32::from(to[side]) - from) * at) / 32768.0
         });
-        self.phase += self.step;
+        self.phase += self.step * (1.0 + BEND * off);
         while self.phase >= 1.0 {
             self.phase -= 1.0;
             self.frames.pop_front();
@@ -148,6 +154,20 @@ mod tests {
         let half = 0.5 / 32768.0;
         assert_eq!(queue.next(), [0.0; 2]);
         assert_eq!(queue.next(), [half, -half]);
+    }
+
+    #[test]
+    fn a_filling_queue_is_played_faster() {
+        let consumed = |frames: usize| {
+            let mut queue = Queue::new(SAMPLE_RATE);
+            queue.push(&vec![0; 2 * frames]);
+            for _ in 0..1000 {
+                queue.next();
+            }
+            frames - queue.frames.len()
+        };
+        assert!(consumed(2 * CUSHION) > 1000);
+        assert!(consumed(CUSHION) <= 1000);
     }
 
     #[test]
