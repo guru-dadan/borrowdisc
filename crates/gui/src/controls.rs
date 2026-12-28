@@ -1,4 +1,4 @@
-//! The window that changes which key and gamepad button does what, drawn as a
+//! The page that changes which key and gamepad button does what, drawn as a
 //! controller: click a button on it to change it.
 
 use eframe::egui::{
@@ -91,40 +91,22 @@ const PARTS: [(usize, f32, f32, f32, f32, Face); 17] = [
 ];
 
 impl Controls {
-    /// Shows the window. Returns whether the bindings changed; clears `open`
-    /// when it is closed.
-    pub fn show(&mut self, ctx: &egui::Context, input: &mut Input, open: &mut bool) -> bool {
-        let mut changed = input.finish_capture(ctx);
+    /// Draws the controls. Returns whether the bindings changed.
+    pub fn show(&mut self, ui: &mut Ui, input: &mut Input) -> bool {
+        let changed = input.finish_capture(ui.ctx());
         if let Some(capture) = input.capture {
             // The drawing follows the button being waited for.
             (self.port, self.selected) = (capture.port, capture.action);
         }
-        egui::Window::new("Controls")
-            .open(open)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                // The scroll bar gets its own room beside the drawing.
-                ui.spacing_mut().scroll.floating = false;
-                // As tall as its content, unless the screen is too small.
-                let height = ui.ctx().content_rect().height() - 90.0;
-                egui::ScrollArea::vertical()
-                    .max_height(height)
-                    .min_scrolled_height(height)
-                    .show(ui, |ui| changed |= self.page(ui, input));
-            });
-        if !*open {
-            input.capture = None;
-        }
         // Gamepads do not wake the window up by themselves.
-        ctx.request_repaint_after(std::time::Duration::from_millis(30));
-        changed
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(30));
+        self.page(ui, input) | changed
     }
 
     fn page(&mut self, ui: &mut Ui, input: &mut Input) -> bool {
         let mut changed = false;
-        ui.set_width(LAYOUT.x * SCALE + LIST_WIDTH);
+        let wide = ui.available_width() >= LAYOUT.x * SCALE + LIST_WIDTH;
         ui.horizontal(|ui| {
             for port in 0..PORTS {
                 let label = format!("Controller {}", port + 1);
@@ -146,16 +128,12 @@ impl Controls {
             }
         });
         let state = input.state(ui.ctx(), self.port);
-        ui.horizontal_top(|ui| {
-            ui.vertical(|ui| {
-                ui.set_width(LAYOUT.x * SCALE);
-                self.drawing(ui, input, &state, gamepad.is_some());
-                legend(ui, &input.ports.0[self.port]);
-                ui.label("Click a button on the drawing and press the gamepad.");
-                ui.label("Click a box in the list to change it. Esc cancels.");
-            });
-            ui.vertical(|ui| self.list(ui, input));
-        });
+        // The list goes under the drawing in a narrow window.
+        if wide {
+            ui.horizontal_top(|ui| self.body(ui, input, &state, gamepad.is_some()));
+        } else {
+            self.body(ui, input, &state, gamepad.is_some());
+        }
         ui.separator();
         ui.horizontal(|ui| {
             let all = input.capture.is_some_and(|capture| capture.all);
@@ -185,6 +163,18 @@ impl Controls {
             }
         });
         changed
+    }
+
+    /// The drawing and the list.
+    fn body(&mut self, ui: &mut Ui, input: &mut Input, state: &State, gamepad: bool) {
+        ui.vertical(|ui| {
+            ui.set_width(LAYOUT.x * SCALE);
+            self.drawing(ui, input, state, gamepad);
+            legend(ui, &input.ports.0[self.port]);
+            ui.label("Click a button on the drawing and press the gamepad.");
+            ui.label("Click a box in the list to change it. Esc cancels.");
+        });
+        ui.vertical(|ui| self.list(ui, input));
     }
 
     /// Every button with what works it.

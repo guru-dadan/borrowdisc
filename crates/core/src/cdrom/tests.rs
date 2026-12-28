@@ -173,6 +173,27 @@ fn swapping_a_disc_takes_time_and_is_remembered_until_getstat() {
 }
 
 #[test]
+fn a_stopped_drive_opens_quietly_and_seeks_after_closing() {
+    let mut drive = Drive::new(disc(LICENSE));
+    drive.command(0x08, &[]);
+    assert_eq!(drive.response().0, INT_ACK);
+    assert_eq!(drive.response().0, INT_COMPLETE);
+
+    drive.cdrom.open_lid();
+    drive.cdrom.tick(SPIN_UP_DELAY, &mut drive.irq);
+    assert_eq!(drive.irq.status, 0, "no error interrupt");
+    assert_eq!(drive.get_stat(), STAT_SHELL_OPEN);
+
+    drive.cdrom.close_lid();
+    assert_eq!(drive.get_stat(), STAT_SHELL_OPEN);
+    assert_eq!(drive.get_stat(), 0);
+    drive.cdrom.tick(SPIN_UP_DELAY / 2, &mut drive.irq);
+    assert_eq!(drive.get_stat(), STAT_MOTOR | STAT_SEEK);
+    drive.cdrom.tick(SPIN_UP_DELAY / 2, &mut drive.irq);
+    assert_eq!(drive.get_stat(), STAT_MOTOR);
+}
+
+#[test]
 fn bad_commands_report_why() {
     let mut drive = Drive::new(None);
     for (command, parameters, code) in [

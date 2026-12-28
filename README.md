@@ -37,13 +37,21 @@ antivirus may warn about them or block them the first time.
 ## Update
 
 BorrowDisc checks GitHub for a newer release when it starts, and when you
-click **Check for updates**. The **Update** button downloads the new version,
+click **Check for updates** in **Settings**. The **Update** button downloads the new version,
 replaces the program files and restarts BorrowDisc, without running an
 installer. The `.deb` package asks for your password. Nothing is changed
 without that click. Linux needs `curl`.
 
 On Windows, close other BorrowDisc windows first. A file that an antivirus
 or another program is holding is waited for, for up to a minute.
+
+## Settings
+
+**Play** and **Settings** at the top switch between the two pages; the game
+waits while you are in Settings. **Video** sets the shape and smoothing of the
+picture and whether to start in full screen, **Audio** the volume, **System**
+the BIOS, the memory cards and the save state slot, and **Folders and update**
+the data folder and new versions. The choices are kept in `settings.ini`.
 
 ## Discs
 
@@ -76,19 +84,20 @@ starts as controller 1; the table shows its defaults.
 | Theater mode: a large screen under the menu | T (Esc leaves) | |
 | Full screen | F11 (Esc leaves) | |
 
-Click **Controls** for a drawing of each controller: click a button on it to
-give it another key or gamepad button, or set all gamepad buttons one after
-another. Buttons held down light up. The choice is kept
+**Settings** at the top has **Controls**, with a drawing of each controller:
+click a button on it to give it another key or gamepad button, or set all
+gamepad buttons one after another. Buttons held down light up. The choice is kept
 in `controls.ini` in the data folder. L, T, F5, F8, F11 and Esc are taken by
 the window. A green dot or name is a button you set, grey is a default, red
 has nothing.
 
 The sticks and L3, R3 work in analog mode. Many games switch it on by
-themselves; otherwise press A or the **Analog** button at the top. Rumble
+themselves; otherwise press A or the **Analog** button under the screen. Rumble
 needs a gamepad whose motors your system supports.
 
-A save state keeps the whole console at one moment. There is one per disc,
-in the `savestates` folder, and saving again replaces it. An update of
+A save state keeps the whole console at one moment. There are four slots per
+disc, chosen in **Settings**, kept in the `savestates` folder; saving again
+replaces the slot. An update of
 BorrowDisc may make older states unreadable, so also save in the game.
 
 Memory cards are `card1.mcr` and `card2.mcr` in the `memcards` folder. They

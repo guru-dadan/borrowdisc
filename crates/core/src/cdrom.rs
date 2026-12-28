@@ -59,6 +59,10 @@ const SEEK_DELAY: u32 = CPU_CLOCK_HZ / 10;
 const MOTOR_DELAY: u32 = CPU_CLOCK_HZ / 10;
 /// Time from closing the lid until the table of contents is read.
 pub const SPIN_UP_DELAY: u32 = CPU_CLOCK_HZ;
+/// The end of that time, when the motor turns and the drive is reading the
+/// table of contents.
+// UNVERIFIED: the share of the spin-up this takes.
+const CONTENTS_DELAY: u32 = SPIN_UP_DELAY / 2;
 
 /// Submode bits of a sector that goes to the audio decoder: audio and real time.
 const SUBMODE_XA: u8 = 0x44;
@@ -212,6 +216,7 @@ impl Cdrom {
         if self.lid_open {
             return;
         }
+        let turning = self.motor;
         self.lid_open = true;
         self.shell_opened = true;
         self.spin_up = 0;
@@ -220,9 +225,14 @@ impl Cdrom {
         self.audio.stop();
         self.later = None;
         self.queue.clear();
-        // Sent whether or not a command is running.
-        let stat = STAT_SHELL_OPEN | STAT_ERROR;
-        self.send(INT_ERROR, vec![stat, ERROR_LID]);
+        // Sent whether or not a command is running, but not by a drive that
+        // was stopped first. UNVERIFIED: psx-spx does not say either way. The
+        // CDX 3 cheat disc stops the motor and then waits for the lid through
+        // the kernel, which gives up for good on an error interrupt.
+        if turning {
+            let stat = STAT_SHELL_OPEN | STAT_ERROR;
+            self.send(INT_ERROR, vec![stat, ERROR_LID]);
+        }
     }
 
     /// Changes the disc in the tray. Only works while the lid is open.
@@ -330,6 +340,10 @@ impl Cdrom {
         }
         if self.shell_opened {
             stat |= STAT_SHELL_OPEN;
+        }
+        // The CDX 3 cheat disc waits for this after the lid is closed.
+        if self.disc.is_some() && (1..=CONTENTS_DELAY).contains(&self.spin_up) {
+            stat |= STAT_MOTOR | STAT_SEEK;
         }
         stat
     }

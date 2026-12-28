@@ -130,7 +130,7 @@ impl DataDir {
     }
 
     /// The value of `key` in the settings file, if it is set and not empty.
-    fn setting(&self, key: &str) -> io::Result<Option<String>> {
+    pub fn setting(&self, key: &str) -> io::Result<Option<String>> {
         let text = fs::read_to_string(self.root.join(SETTINGS_FILE))?;
         Ok(text
             // Notepad may add a byte order mark.
@@ -143,11 +143,31 @@ impl DataDir {
             .filter(|value| !value.is_empty()))
     }
 
-    /// Picks the BIOS image named in the settings, or the only one present.
-    pub fn bios(&self) -> io::Result<BiosChoice> {
-        if let Some(name) = self.setting("bios")? {
-            return Ok(BiosChoice::Found(self.bios_dir().join(name)));
+    /// Changes one setting. Comments and other settings stay as they are.
+    pub fn set_setting(&self, key: &str, value: &str) -> io::Result<()> {
+        let path = self.root.join(SETTINGS_FILE);
+        let text = fs::read_to_string(&path)?;
+        let mut lines: Vec<String> = text
+            .trim_start_matches('\u{FEFF}')
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        let new = format!("{key} = {value}");
+        let old = lines.iter_mut().find(|line| {
+            !line.trim_start().starts_with('#')
+                && line
+                    .split_once('=')
+                    .is_some_and(|(name, _)| name.trim() == key)
+        });
+        match old {
+            Some(line) => *line = new,
+            None => lines.push(new),
         }
+        fs::write(path, lines.join("\n") + "\n")
+    }
+
+    /// The files in the BIOS folder that have the size of a BIOS, sorted.
+    pub fn bios_names(&self) -> io::Result<Vec<String>> {
         let mut names = Vec::new();
         for entry in fs::read_dir(self.bios_dir())? {
             let entry = entry?;
@@ -157,6 +177,15 @@ impl DataDir {
             }
         }
         names.sort();
+        Ok(names)
+    }
+
+    /// Picks the BIOS image named in the settings, or the only one present.
+    pub fn bios(&self) -> io::Result<BiosChoice> {
+        if let Some(name) = self.setting("bios")? {
+            return Ok(BiosChoice::Found(self.bios_dir().join(name)));
+        }
+        let names = self.bios_names()?;
         Ok(match names.as_slice() {
             [] => BiosChoice::Missing,
             [name] => BiosChoice::Found(self.bios_dir().join(name)),
@@ -215,6 +244,19 @@ mod tests {
         fs::write(temp.0.games_dir().join("game.m3u"), list).unwrap();
         assert_eq!(temp.0.playlist("game.m3u"), ["one.iso", "Two.iso"]);
         assert_eq!(temp.0.games().unwrap(), ["game.m3u", "other.iso"]);
+    }
+
+    #[test]
+    fn a_setting_is_changed_in_place() {
+        let temp = Temp::new("settings");
+        temp.0.set_setting("volume", "40").unwrap();
+        temp.0.set_setting("bios", "a.bin").unwrap();
+        temp.0.set_setting("volume", "70").unwrap();
+        assert_eq!(temp.0.setting("volume").unwrap().as_deref(), Some("70"));
+        assert_eq!(temp.0.setting("bios").unwrap().as_deref(), Some("a.bin"));
+        let text = fs::read_to_string(temp.0.root().join(SETTINGS_FILE)).unwrap();
+        assert!(text.starts_with("# BorrowDisc settings"));
+        assert_eq!(text.matches("volume").count(), 1);
     }
 
     #[test]

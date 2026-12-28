@@ -8,6 +8,8 @@ mod bindings;
 mod controls;
 mod deck;
 mod input;
+mod prefs;
+mod settings;
 mod setup;
 mod theme;
 mod update;
@@ -47,7 +49,7 @@ enum Action {
     ToggleAnalog(usize),
     SaveState,
     LoadState,
-    ShowControls,
+    ShowSettings(bool),
     ToggleFullscreen,
     ToggleTheater,
 }
@@ -98,7 +100,7 @@ fn find_bios(data: &DataDir) -> Result<PathBuf, String> {
         BiosChoice::Found(path) => Ok(path),
         BiosChoice::Missing => Err(format!("No BIOS found. Copy your 512 KB dump to {folder}")),
         BiosChoice::Ambiguous(names) => Err(format!(
-            "Several BIOS files in {folder} ({}). Set `bios` in settings.ini.",
+            "Several BIOS files in {folder} ({}). Choose one under Settings, System.",
             names.join(", ")
         )),
     }
@@ -133,12 +135,14 @@ struct App {
     /// the next start.
     audio: Option<Audio>,
     input: input::Input,
-    /// Whether the window that changes the controls is up.
-    controls_open: bool,
+    /// Whether the Settings page is shown instead of the Play page. The game
+    /// waits meanwhile.
+    settings_open: bool,
+    settings: settings::Settings,
+    prefs: prefs::Prefs,
     toggle_fullscreen: bool,
     /// The screen takes the whole window below the header.
     theater: bool,
-    controls: controls::Controls,
     next_frame: Instant,
     /// When a memory card last changed without being written to disk.
     unsaved_cards: [Option<Instant>; 2],
@@ -170,16 +174,17 @@ impl App {
             texture: None,
             audio: None,
             input: input::Input::new(),
-            controls_open: false,
+            settings_open: false,
+            settings: settings::Settings::default(),
+            prefs: prefs::Prefs::default(),
             toggle_fullscreen: false,
             theater: false,
-            controls: controls::Controls::default(),
             next_frame: Instant::now(),
             unsaved_cards: [None; 2],
             notice: None,
             error: None,
         };
-        app.load_controls();
+        app.load_choices();
         app
     }
 
@@ -202,6 +207,9 @@ impl App {
             return;
         };
         for (slot, port) in system.bus.sio.cards.iter_mut().enumerate() {
+            if !self.prefs.cards[slot] {
+                continue;
+            }
             match data.load_card(slot) {
                 Ok(card) => *port = Some(card),
                 Err(error) => self.error = Some(format!("Memory card {}: {error}", slot + 1)),
@@ -323,7 +331,16 @@ impl App {
             }
             Action::SaveState => self.save_state(),
             Action::LoadState => self.load_state(),
-            Action::ShowControls => self.controls_open = true,
+            Action::ShowSettings(open) => {
+                if open && !self.settings_open {
+                    self.save_cards(Duration::ZERO);
+                    for port in 0..bindings::PORTS {
+                        self.input.rumble(port, [0; 2]);
+                    }
+                }
+                self.input.capture = None;
+                self.settings_open = open;
+            }
             // The window reports back what it is, so nothing is kept here.
             Action::ToggleFullscreen => self.toggle_fullscreen = true,
             Action::ToggleTheater => self.theater = !self.theater,
@@ -333,7 +350,7 @@ impl App {
                 self.save_cards(Duration::ZERO);
                 self.error = None;
                 self.library = Library::scan();
-                self.load_controls();
+                self.load_choices();
             }
             Action::OpenFolder => {
                 if let Some(data) = &self.library.data
@@ -345,7 +362,13 @@ impl App {
         }
     }
 
-    fn load_controls(&mut self) {
+    /// Reads what the player chose before: controls and settings.
+    fn load_choices(&mut self) {
+        self.prefs = self
+            .library
+            .data
+            .as_ref()
+            .map_or_else(Default::default, prefs::Prefs::load);
         let text = self.library.data.as_ref().and_then(DataDir::load_controls);
         self.input.ports =
             text.map_or_else(Default::default, |text| bindings::Ports::from_text(&text));
@@ -360,14 +383,18 @@ impl App {
         }
     }
 
-    /// States are kept per disc in the tray.
-    fn state_name(&self) -> &str {
+    /// States are kept per disc in the tray, and per slot.
+    fn state_name(&self) -> String {
         let file = self
             .deck
             .disc
             .as_ref()
             .and_then(|disc| disc.file.as_deref());
-        file.unwrap_or("BIOS")
+        let name = file.unwrap_or("BIOS");
+        match self.prefs.state_slot {
+            1 => name.to_owned(),
+            slot => format!("{name}.slot{slot}"),
+        }
     }
 
     fn notify(&mut self, text: &str) {
@@ -378,7 +405,7 @@ impl App {
         let (Some(system), Some(data)) = (&self.system, &self.library.data) else {
             return;
         };
-        match data.save_state(self.state_name(), &system.save_state()) {
+        match data.save_state(&self.state_name(), &system.save_state()) {
             Ok(()) => self.notify("State saved."),
             Err(error) => self.notify(&format!("Cannot save the state: {error}")),
         }
@@ -388,7 +415,7 @@ impl App {
         let Some(data) = &self.library.data else {
             return;
         };
-        let state = data.load_state(self.state_name());
+        let state = data.load_state(&self.state_name());
         let image = self.image();
         let Some(system) = &mut self.system else {
             return;
@@ -417,7 +444,7 @@ impl App {
 
     /// The console keeps running while the lid is open.
     fn emulating(&self) -> bool {
-        self.system.is_some()
+        self.system.is_some() && !self.settings_open
     }
 
     fn emulate_frame(&mut self) {
@@ -425,7 +452,8 @@ impl App {
             return;
         };
         system.run_frame();
-        let samples = system.bus.spu.take_samples();
+        let mut samples = system.bus.spu.take_samples();
+        self.prefs.apply_volume(&mut samples);
         if let Some(audio) = &self.audio {
             audio.push(&samples);
         }
@@ -445,10 +473,85 @@ impl App {
         let frame = system.bus.gpu.frame();
         let image =
             egui::ColorImage::from_rgba_unmultiplied([frame.width, frame.height], &frame.rgba);
-        let options = egui::TextureOptions::LINEAR;
+        let options = if self.prefs.sharp {
+            egui::TextureOptions::NEAREST
+        } else {
+            egui::TextureOptions::LINEAR
+        };
         match &mut self.texture {
             Some(texture) => texture.set(image, options),
             None => self.texture = Some(ctx.load_texture("screen", image, options)),
+        }
+    }
+
+    fn about(&self) -> settings::About {
+        let data = self.library.data.as_ref();
+        settings::About {
+            folder: data.map(|data| data.root().display().to_string()),
+            bios_files: data
+                .and_then(|data| data.bios_names().ok())
+                .unwrap_or_default(),
+            bios: data.and_then(|data| data.setting("bios").ok().flatten()),
+            updating: self.updater.busy(),
+        }
+    }
+
+    fn settings_page(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let about = self.about();
+        let cards = self.prefs.cards;
+        let changes = self
+            .settings
+            .show(ui, &mut self.input, &mut self.prefs, &about);
+        if changes.controls {
+            self.save_controls();
+        }
+        if changes.prefs {
+            self.save_prefs();
+            if cards != self.prefs.cards {
+                self.change_cards();
+            }
+        }
+        if let (Some(bios), Some(data)) = (changes.bios, &self.library.data) {
+            match data.set_setting("bios", bios.as_deref().unwrap_or("")) {
+                Ok(()) => self.library = Library::scan(),
+                Err(error) => self.notify(&format!("Cannot save the settings: {error}")),
+            }
+        }
+        for (asked, action) in [
+            (changes.open_folder, Action::OpenFolder),
+            (changes.rescan, Action::Rescan),
+            (changes.check_update, Action::CheckUpdate),
+        ] {
+            if asked {
+                actions.push(action);
+            }
+        }
+    }
+
+    fn save_prefs(&mut self) {
+        let Some(data) = &self.library.data else {
+            return;
+        };
+        if let Err(error) = self.prefs.save(data) {
+            self.notify(&format!("Cannot save the settings: {error}"));
+        }
+    }
+
+    /// Puts the memory cards in or takes them out of a running console.
+    fn change_cards(&mut self) {
+        let (Some(system), Some(data)) = (&mut self.system, &self.library.data) else {
+            return;
+        };
+        for (slot, port) in system.bus.sio.cards.iter_mut().enumerate() {
+            match (self.prefs.cards[slot], port.is_some()) {
+                (true, false) => match data.load_card(slot) {
+                    Ok(card) => *port = Some(card),
+                    Err(error) => self.error = Some(format!("Memory card {}: {error}", slot + 1)),
+                },
+                // Saved when the page was opened.
+                (false, true) => *port = None,
+                _ => {}
+            }
         }
     }
 
@@ -462,49 +565,52 @@ impl App {
                     .size(13.0)
                     .color(theme::MUTED),
             );
-            // A narrow window takes a second row instead of covering the title.
-            let layout = egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true);
-            ui.with_layout(layout, |ui| {
-                let mut add = |ui: &mut egui::Ui, label: &str, enabled: bool, action: Action| {
-                    if view::tool_button(ui, label, enabled) {
-                        actions.push(action);
-                    }
-                };
-                add(ui, "Start over", true, Action::StartOver);
-                if let Some(system) = &self.system {
-                    // The Analog button of the controller, and its light.
-                    let sio = &system.bus.sio;
-                    let label = if sio.analog(0) {
-                        "Analog: on"
-                    } else {
-                        "Analog: off"
-                    };
-                    add(ui, label, true, Action::ToggleAnalog(0));
-                    if self.input.gamepad_name(1).is_some() {
-                        let label = if sio.analog(1) {
-                            "Analog 2: on"
-                        } else {
-                            "Analog 2: off"
-                        };
-                        add(ui, label, true, Action::ToggleAnalog(1));
-                    }
-                    add(ui, "Load (F8)", true, Action::LoadState);
-                    add(ui, "Save (F5)", true, Action::SaveState);
+            ui.add_space(20.0);
+            for (name, settings) in [("Play", false), ("Settings", true)] {
+                let button = egui::Button::new(egui::RichText::new(name).size(17.0))
+                    .selected(self.settings_open == settings)
+                    .min_size(egui::vec2(110.0, 38.0));
+                if ui.add(button).clicked() {
+                    actions.push(Action::ShowSettings(settings));
                 }
-                add(
-                    ui,
-                    "Check for updates",
-                    !self.updater.busy(),
-                    Action::CheckUpdate,
-                );
-                add(ui, "Data folder", true, Action::OpenFolder);
-                add(ui, "Controls", true, Action::ShowControls);
-                add(ui, "Full screen", true, Action::ToggleFullscreen);
-                add(ui, "Rescan", true, Action::Rescan);
-                let bios = matches!(self.library.bios, Some(Ok(_)));
-                add(ui, "Boot BIOS", bios, Action::Boot);
-            });
+            }
         });
+    }
+
+    /// The buttons of the running console, under the screen.
+    fn toolbar(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        // A button moves to the next row instead of breaking its label.
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        let mut add = |ui: &mut egui::Ui, label: &str, enabled: bool, action: Action| {
+            if view::tool_button(ui, label, enabled) {
+                actions.push(action);
+            }
+        };
+        let bios = matches!(self.library.bios, Some(Ok(_)));
+        add(ui, "Boot BIOS", bios, Action::Boot);
+        add(ui, "Start over", true, Action::StartOver);
+        add(ui, "Rescan", true, Action::Rescan);
+        if let Some(system) = &self.system {
+            add(ui, "Save (F5)", true, Action::SaveState);
+            add(ui, "Load (F8)", true, Action::LoadState);
+            // The Analog button of the controller, and its light.
+            let sio = &system.bus.sio;
+            let label = if sio.analog(0) {
+                "Analog: on"
+            } else {
+                "Analog: off"
+            };
+            add(ui, label, true, Action::ToggleAnalog(0));
+            if self.input.gamepad_name(1).is_some() {
+                let label = if sio.analog(1) {
+                    "Analog 2: on"
+                } else {
+                    "Analog 2: off"
+                };
+                add(ui, label, true, Action::ToggleAnalog(1));
+            }
+        }
+        add(ui, "Full screen", true, Action::ToggleFullscreen);
     }
 
     /// The line under the header about new versions.
@@ -581,11 +687,16 @@ impl App {
     /// The picture of the running console inside the screen panel.
     fn game(&self, ui: &mut egui::Ui, rect: egui::Rect) {
         if let Some(texture) = &self.texture {
-            // The picture fills a 4:3 screen whatever its resolution.
+            // The picture fills a 4:3 screen whatever its resolution, unless
+            // it is to be stretched.
             let room = rect.shrink(16.0);
             let width = room.width().min(room.height() * 4.0 / 3.0);
-            let picture =
-                egui::Rect::from_center_size(room.center(), egui::vec2(width, width * 3.0 / 4.0));
+            let size = if self.prefs.stretch {
+                room.size()
+            } else {
+                egui::vec2(width, width * 3.0 / 4.0)
+            };
+            let picture = egui::Rect::from_center_size(room.center(), size);
             egui::Image::new((texture.id(), picture.size())).paint_at(ui, picture);
         }
         let sample = self
@@ -672,11 +783,15 @@ impl App {
         let (screen, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         self.screen(ui, screen, actions);
         ui.add_space(8.0);
-        let button = view::button("← Back", theme::INK, egui::Color32::WHITE)
-            .min_size(egui::vec2(120.0, 40.0));
-        if ui.add(button).on_hover_text("Hotkey: T or Esc").clicked() {
-            actions.push(Action::ToggleTheater);
-        }
+        ui.horizontal(|ui| {
+            let button = view::button("← Back", theme::INK, egui::Color32::WHITE)
+                .min_size(egui::vec2(120.0, 40.0));
+            if ui.add(button).on_hover_text("Hotkey: T or Esc").clicked() {
+                actions.push(Action::ToggleTheater);
+            }
+            ui.add_space(12.0);
+            self.toolbar(ui, actions);
+        });
     }
 
     /// Everything fits the window; only a very small one scrolls.
@@ -687,6 +802,10 @@ impl App {
         self.header(ui, actions);
         self.update_notice(ui, actions);
         ui.add_space(GAP);
+        if self.settings_open {
+            self.settings_page(ui, actions);
+            return;
+        }
         if self.theater {
             self.theater_page(ui, actions);
             return;
@@ -700,6 +819,13 @@ impl App {
         let deck_width = (row.width() * 0.31).clamp(340.0, 480.0);
         let mut screen = row;
         screen.set_right(row.right() - deck_width - GAP);
+        // A narrow window needs a second row of buttons.
+        let bar_height = if screen.width() < 760.0 { 80.0 } else { 44.0 };
+        let bar = egui::Rect::from_min_max(
+            egui::pos2(screen.left(), screen.bottom() - bar_height + 6.0),
+            screen.right_bottom(),
+        );
+        screen.set_bottom(screen.bottom() - bar_height);
         let mut deck = row;
         deck.set_left(row.right() - deck_width);
         self.screen(ui, screen, actions);
@@ -716,6 +842,10 @@ impl App {
         {
             actions.push(Action::ToggleTheater);
         }
+        let builder = egui::UiBuilder::new()
+            .max_rect(bar)
+            .layout(egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true));
+        self.toolbar(&mut ui.new_child(builder), actions);
         self.deck_column(ui, deck, actions);
 
         ui.add_space(GAP);
@@ -757,12 +887,7 @@ impl eframe::App for App {
         }
         let now = Instant::now();
         if now >= self.next_frame {
-            // The game gets no input while the controls are being changed.
-            let states = if self.controls_open {
-                [Some(input::State::default()), None]
-            } else {
-                self.input.read(ctx)
-            };
+            let states = self.input.read(ctx);
             if let Some(system) = &mut self.system {
                 let sio = &mut system.bus.sio;
                 for (port, state) in states.iter().enumerate() {
@@ -793,14 +918,14 @@ impl eframe::App for App {
             if setup.show(ui) {
                 self.setup = None;
                 self.library = Library::scan();
-                self.load_controls();
+                self.load_choices();
                 ui.ctx().request_repaint();
             }
             return;
         }
         // The keyboard is the controller: no button may keep the focus, or
         // Enter and the arrows would press it.
-        if self.emulating() || self.controls_open {
+        if self.emulating() || self.settings_open {
             ui.memory_mut(|memory| {
                 if let Some(focused) = memory.focused() {
                     memory.surrender_focus(focused);
@@ -809,7 +934,14 @@ impl eframe::App for App {
         }
         let mut actions = Vec::new();
         // L opens and closes the lid.
-        let hotkeys = !self.controls_open;
+        let hotkeys = !self.settings_open;
+        // Esc leaves the Settings, unless a key is being waited for.
+        if self.settings_open
+            && self.input.capture.is_none()
+            && ui.input(|input| input.key_pressed(egui::Key::Escape))
+        {
+            actions.push(Action::ShowSettings(false));
+        }
         if hotkeys && ui.input(|input| input.key_pressed(egui::Key::L)) {
             actions.push(Action::ToggleLid);
         }
@@ -835,7 +967,7 @@ impl eframe::App for App {
             }
         }
         // Full screen shows nothing but the television.
-        if fullscreen {
+        if fullscreen && !self.settings_open {
             let frame = egui::Frame::NONE.fill(theme::SCREEN);
             egui::CentralPanel::default().frame(frame).show(ui, |ui| {
                 // The frame of the panel falls outside the window.
@@ -850,13 +982,6 @@ impl eframe::App for App {
                     .auto_shrink(false)
                     .show(ui, |ui| self.page(ui, &mut actions));
             });
-        }
-        if self.controls_open
-            && self
-                .controls
-                .show(ui.ctx(), &mut self.input, &mut self.controls_open)
-        {
-            self.save_controls();
         }
 
         if !actions.is_empty() {
@@ -883,12 +1008,13 @@ fn main() -> ExitCode {
     if let Ok(icon) = eframe::icon_data::from_png_bytes(icon) {
         viewport = viewport.with_icon(icon);
     }
+    update::clean_up();
+    let app = App::new();
+    viewport = viewport.with_fullscreen(app.prefs.start_full_screen);
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()
     };
-    update::clean_up();
-    let app = App::new();
     match eframe::run_native(
         "BorrowDisc",
         options,

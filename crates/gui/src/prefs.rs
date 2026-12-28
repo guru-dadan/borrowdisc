@@ -1,0 +1,131 @@
+//! The choices on the Settings page, kept in settings.ini.
+
+use borrowdisc_data::DataDir;
+
+pub const STATE_SLOTS: u8 = 4;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prefs {
+    /// Stretch the picture over the whole screen instead of keeping 4:3.
+    pub stretch: bool,
+    /// Hard pixel edges instead of smoothing.
+    pub sharp: bool,
+    pub start_full_screen: bool,
+    /// In percent.
+    pub volume: u8,
+    pub muted: bool,
+    /// Whether a memory card is in each slot.
+    pub cards: [bool; 2],
+    pub state_slot: u8,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            stretch: false,
+            sharp: false,
+            start_full_screen: false,
+            volume: 100,
+            muted: false,
+            cards: [true; 2],
+            state_slot: 1,
+        }
+    }
+}
+
+impl Prefs {
+    pub fn load(data: &DataDir) -> Self {
+        Self::from_values(|key| data.setting(key).ok().flatten())
+    }
+
+    /// A setting that is missing or makes no sense keeps its default.
+    fn from_values(value: impl Fn(&str) -> Option<String>) -> Self {
+        let default = Self::default();
+        let yes = |key, default| match value(key).as_deref() {
+            Some("yes") => true,
+            Some("no") => false,
+            _ => default,
+        };
+        let number = |key| value(key).and_then(|text| text.parse::<u8>().ok());
+        Self {
+            stretch: yes("stretch", default.stretch),
+            sharp: yes("sharp", default.sharp),
+            start_full_screen: yes("start_full_screen", default.start_full_screen),
+            volume: number("volume").map_or(default.volume, |v| v.min(100)),
+            muted: yes("muted", default.muted),
+            cards: [yes("card1", true), yes("card2", true)],
+            state_slot: number("state_slot")
+                .filter(|slot| (1..=STATE_SLOTS).contains(slot))
+                .unwrap_or(default.state_slot),
+        }
+    }
+
+    fn values(&self) -> [(&'static str, String); 8] {
+        let yes = |on: bool| if on { "yes" } else { "no" }.to_owned();
+        [
+            ("stretch", yes(self.stretch)),
+            ("sharp", yes(self.sharp)),
+            ("start_full_screen", yes(self.start_full_screen)),
+            ("volume", self.volume.to_string()),
+            ("muted", yes(self.muted)),
+            ("card1", yes(self.cards[0])),
+            ("card2", yes(self.cards[1])),
+            ("state_slot", self.state_slot.to_string()),
+        ]
+    }
+
+    pub fn save(&self, data: &DataDir) -> std::io::Result<()> {
+        for (key, value) in self.values() {
+            data.set_setting(key, &value)?;
+        }
+        Ok(())
+    }
+
+    /// The samples as they are to be heard.
+    pub fn apply_volume(&self, samples: &mut [i16]) {
+        let volume = if self.muted {
+            0
+        } else {
+            i32::from(self.volume)
+        };
+        for sample in samples {
+            *sample = (i32::from(*sample) * volume / 100) as i16;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_survive_being_written_out() {
+        let prefs = Prefs {
+            stretch: true,
+            volume: 35,
+            cards: [true, false],
+            state_slot: 3,
+            ..Prefs::default()
+        };
+        let values = prefs.values();
+        let read = Prefs::from_values(|key| {
+            let found = values.iter().find(|(name, _)| *name == key);
+            found.map(|(_, value)| value.clone())
+        });
+        assert_eq!(read, prefs);
+    }
+
+    #[test]
+    fn volume_scales_the_sound() {
+        let mut samples = [1000, -1000];
+        let mut prefs = Prefs {
+            volume: 25,
+            ..Prefs::default()
+        };
+        prefs.apply_volume(&mut samples);
+        assert_eq!(samples, [250, -250]);
+        prefs.muted = true;
+        prefs.apply_volume(&mut samples);
+        assert_eq!(samples, [0, 0]);
+    }
+}

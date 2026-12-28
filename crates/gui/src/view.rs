@@ -89,20 +89,19 @@ pub fn button(label: &str, fill: Color32, color: Color32) -> egui::Button<'stati
 /// A quiet button that only shows its background under the pointer.
 pub fn tool_button(ui: &mut Ui, label: &str, enabled: bool) -> bool {
     let color = if enabled { INK } else { MUTED };
-    let response = ui
-        .scope(|ui| {
-            let widgets = &mut ui.visuals_mut().widgets;
-            widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-            widgets.inactive.bg_stroke = Stroke::NONE;
-            widgets.hovered.weak_bg_fill = HOVER;
-            widgets.hovered.bg_stroke = Stroke::NONE;
-            widgets.active.weak_bg_fill = LINE;
-            widgets.active.bg_stroke = Stroke::NONE;
-            let label = RichText::new(label).font(text(15.0)).color(color);
-            let button = egui::Button::new(label).min_size(vec2(0.0, 36.0));
-            ui.add_enabled(enabled, button)
-        })
-        .inner;
+    // Not in a scope: in a wrapping row the button itself has to be placed.
+    let before = ui.visuals().widgets.clone();
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    widgets.inactive.bg_stroke = Stroke::NONE;
+    widgets.hovered.weak_bg_fill = HOVER;
+    widgets.hovered.bg_stroke = Stroke::NONE;
+    widgets.active.weak_bg_fill = LINE;
+    widgets.active.bg_stroke = Stroke::NONE;
+    let label = RichText::new(label).font(text(15.0)).color(color);
+    let button = egui::Button::new(label).min_size(vec2(0.0, 36.0));
+    let response = ui.add_enabled(enabled, button);
+    ui.visuals_mut().widgets = before;
     response.clicked()
 }
 
