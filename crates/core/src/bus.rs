@@ -160,6 +160,10 @@ impl Bus {
     /// Advances the hardware by `cycles` CPU cycles.
     pub fn tick(&mut self, cycles: u32) {
         let video = self.gpu.tick(cycles, &mut self.irq);
+        if video.vblank_started {
+            self.gpu.trace.frame = self.gpu.frames();
+            self.cdrom.trace.frame = self.gpu.frames();
+        }
         self.timers.tick(cycles, video, &mut self.irq);
         self.cdrom.tick(cycles, &mut self.irq);
         self.sio.tick(cycles, &mut self.irq);

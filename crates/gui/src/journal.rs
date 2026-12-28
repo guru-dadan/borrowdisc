@@ -5,19 +5,59 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// A log that has grown past this is set aside and a new one begun.
-const LOG_LIMIT: u64 = 1 << 20;
+/// The log keeps at most this many lines, and none older than this.
+const LOG_LINES: usize = 4000;
+const LOG_DAYS: u64 = 30;
+/// A log that grows past this while running is cut back at once.
+const LOG_BYTES: u64 = 512 * 1024;
 
 /// Appends a line to `logs/borrowdisc.log`.
 pub fn log(root: &Path, line: &str) -> io::Result<()> {
     let folder = root.join("logs");
     fs::create_dir_all(&folder)?;
     let path = folder.join("borrowdisc.log");
-    if fs::metadata(&path).is_ok_and(|log| log.len() > LOG_LIMIT) {
-        fs::rename(&path, folder.join("borrowdisc.old.log"))?;
+    if fs::metadata(&path).is_ok_and(|log| log.len() > LOG_BYTES) {
+        trim(root)?;
     }
     let mut file = File::options().append(true).create(true).open(path)?;
     writeln!(file, "{} UTC  {line}", stamp(now()))
+}
+
+/// Drops the lines of the log that are too old or too many.
+pub fn trim(root: &Path) -> io::Result<()> {
+    let folder = root.join("logs");
+    // Versions up to 0.2.2 set a full log aside under this name.
+    match fs::remove_file(folder.join("borrowdisc.old.log")) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let path = folder.join("borrowdisc.log");
+    let text = match fs::read(&path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    // Every line starts with its time, which sorts as text.
+    let oldest = stamp(now().saturating_sub(LOG_DAYS * 86_400));
+    let recent: Vec<&str> = text
+        .lines()
+        .filter(|line| {
+            line.get(..oldest.len())
+                .is_some_and(|time| time >= &oldest[..])
+        })
+        .collect();
+    let kept = &recent[recent.len().saturating_sub(LOG_LINES)..];
+    if kept.len() == text.lines().count() {
+        return Ok(());
+    }
+    let new = folder.join("borrowdisc.log.new");
+    fs::write(
+        &new,
+        kept.iter()
+            .map(|line| format!("{line}\n"))
+            .collect::<String>(),
+    )?;
+    fs::rename(new, path)
 }
 
 /// Saves a picture under `screenshots`, named after the time, and returns that
@@ -246,6 +286,24 @@ mod tests {
         assert!(run(1, 5000, 1).is_empty());
         assert!(run(700, 16, 0).is_empty());
         assert_eq!(run(1, 16, 3), ["sound ran dry 3 times"]);
+    }
+
+    #[test]
+    fn old_and_surplus_lines_leave_the_log() {
+        let root = std::env::temp_dir().join(format!("borrowdisc-log-{}", std::process::id()));
+        let path = root.join("logs").join("borrowdisc.log");
+        log(&root, "first").unwrap();
+        let mut text = "2000-01-01 00:00:00 UTC  ancient\n".to_owned();
+        for n in 0..LOG_LINES + 5 {
+            text.push_str(&format!("{} UTC  line {n}\n", stamp(now())));
+        }
+        fs::write(&path, text).unwrap();
+        trim(&root).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), LOG_LINES);
+        assert!(!text.contains("ancient"));
+        assert!(text.lines().next().unwrap().ends_with("line 5"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

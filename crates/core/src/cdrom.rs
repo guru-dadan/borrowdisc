@@ -163,6 +163,8 @@ pub struct Cdrom {
     pub audio: CdAudio,
     /// The track that `Play` is in, for auto pause.
     play_track: u8,
+    #[serde(skip)]
+    pub trace: crate::trace::Log,
 }
 
 impl Default for Cdrom {
@@ -197,6 +199,7 @@ impl Default for Cdrom {
             data_position: 0,
             audio: CdAudio::default(),
             play_track: 0,
+            trace: Default::default(),
         }
     }
 }
@@ -340,6 +343,11 @@ impl Cdrom {
             return;
         };
         self.interrupt = response.interrupt;
+        self.trace.add(
+            crate::trace::Kind::Response,
+            response.interrupt,
+            response.bytes.iter().map(|&byte| u32::from(byte)),
+        );
         self.result = [0; 16];
         self.result_length = response.bytes.len().min(16);
         self.result[..self.result_length].copy_from_slice(&response.bytes[..self.result_length]);
@@ -432,6 +440,11 @@ impl Cdrom {
     fn execute(&mut self, command: u8) {
         let parameters = self.parameters.clone();
         let count = parameters.len();
+        self.trace.add(
+            crate::trace::Kind::Command,
+            command,
+            parameters.iter().map(|&byte| u32::from(byte)),
+        );
         let allowed = match command {
             0x02 => count == 3,
             0x0D => count == 2,

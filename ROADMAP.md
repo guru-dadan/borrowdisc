@@ -99,7 +99,7 @@ Debugger sederhana (disassembler, step, breakpoint) sebaiknya sudah dibuat sejak
 
 - [ ] Debugger CPU: breakpoint exec/read/write, register, call stack
 - [x] Penampil memori, VRAM, dan register hardware (jendela sendiri, dari Settings; register yang ditampilkan: CPU, COP0, IRQ, DMA, timer, GPU, CD-ROM, dan sebagian SPU)
-- [ ] Log perintah GPU dan CD-ROM
+- [x] Log perintah GPU dan CD-ROM (tab Commands di penampil; 4000 baris terakhir, hanya dicatat selama tab itu dibuka)
 - [ ] GDB server
 - [ ] Scripting (Lua)
 

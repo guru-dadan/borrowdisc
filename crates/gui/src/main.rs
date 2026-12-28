@@ -224,6 +224,10 @@ impl App {
             error: None,
         };
         app.load_choices();
+        if let Some(data) = &app.library.data {
+            // A log that cannot be cut back must not stop the console.
+            let _ = journal::trim(data.root());
+        }
         app.log(&format!("BorrowDisc {} started", update::CURRENT));
         app
     }
@@ -1167,6 +1171,9 @@ impl eframe::App for App {
         }
         if self.prefs.memory_manager {
             self.manage_cards(ui.ctx());
+        }
+        if let Some(system) = &mut self.system {
+            system.set_tracing(self.prefs.viewer && self.viewer.wants_commands());
         }
         if self.prefs.viewer && !self.viewer.show(ui.ctx(), self.system.as_ref()) {
             self.prefs.viewer = false;

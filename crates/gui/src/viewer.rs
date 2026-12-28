@@ -19,6 +19,7 @@ enum Tab {
     Memory,
     Video,
     Registers,
+    Commands,
 }
 
 #[derive(Default)]
@@ -30,9 +31,18 @@ pub struct Viewer {
     /// The row to scroll to, once.
     jump: Option<usize>,
     video: Option<egui::TextureHandle>,
+    /// The CD-ROM is shown, not the GPU.
+    drive: bool,
+    /// The lines as they were when the list was held still.
+    held: Option<Vec<String>>,
 }
 
 impl Viewer {
+    /// Whether the console has to keep its command logs.
+    pub fn wants_commands(&self) -> bool {
+        self.tab == Tab::Commands
+    }
+
     /// Draws the window. Returns `false` once the user has closed it.
     pub fn show(&mut self, ctx: &egui::Context, system: Option<&System>) -> bool {
         let builder = egui::ViewportBuilder::default()
@@ -48,6 +58,7 @@ impl Viewer {
                         (Tab::Memory, "Memory"),
                         (Tab::Video, "Video memory"),
                         (Tab::Registers, "Registers"),
+                        (Tab::Commands, "Commands"),
                     ] {
                         ui.selectable_value(&mut self.tab, tab, name);
                     }
@@ -61,6 +72,7 @@ impl Viewer {
                     Tab::Memory => self.memory(ui, system),
                     Tab::Video => self.video(ui, system),
                     Tab::Registers => registers(ui, system),
+                    Tab::Commands => self.commands(ui, system),
                 }
             });
             ui.ctx().request_repaint_after(Duration::from_millis(100));
@@ -106,6 +118,49 @@ impl Viewer {
                 ui.label(RichText::new(line).monospace());
             }
         });
+    }
+
+    fn commands(&mut self, ui: &mut Ui, system: &System) {
+        let log = if self.drive {
+            &system.bus.cdrom.trace
+        } else {
+            &system.bus.gpu.trace
+        };
+        let entries = log.entries();
+        let count = self.held.as_ref().map_or(entries.len(), Vec::len);
+        ui.horizontal(|ui| {
+            for (drive, name) in [(false, "GPU"), (true, "CD-ROM")] {
+                if ui.selectable_value(&mut self.drive, drive, name).clicked() {
+                    self.held = None;
+                }
+            }
+            let mut held = self.held.is_some();
+            if ui.checkbox(&mut held, "Hold still").changed() {
+                self.held = held.then(|| entries.iter().map(|entry| entry.describe()).collect());
+            }
+            if ui.button("Copy all").clicked() {
+                let lines = self
+                    .held
+                    .clone()
+                    .unwrap_or_else(|| entries.iter().map(|entry| entry.describe()).collect());
+                ui.ctx().copy_text(lines.join("\n"));
+            }
+            ui.label(RichText::new(format!("{count} lines, frame first")).color(theme::MUTED));
+        });
+        let height = ui.text_style_height(&egui::TextStyle::Monospace);
+        egui::ScrollArea::vertical()
+            .id_salt(("commands", self.drive))
+            .auto_shrink(false)
+            .stick_to_bottom(true)
+            .show_rows(ui, height, count, |ui, rows| {
+                for row in rows {
+                    let line = match &self.held {
+                        Some(lines) => lines.get(row).cloned(),
+                        None => entries.get(row).map(|entry| entry.describe()),
+                    };
+                    ui.label(RichText::new(line.unwrap_or_default()).monospace());
+                }
+            });
     }
 
     fn video(&mut self, ui: &mut Ui, system: &System) {

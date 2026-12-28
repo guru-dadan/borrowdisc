@@ -45,6 +45,12 @@ fn group<N: Into<String>>(name: &'static str, registers: Vec<(N, u32)>) -> Group
 }
 
 impl System {
+    /// Keeps the commands of the GPU and the CD-ROM in their logs, or stops.
+    pub fn set_tracing(&mut self, on: bool) {
+        self.bus.gpu.trace.set(on);
+        self.bus.cdrom.trace.set(on);
+    }
+
     /// The bytes of the region at this place in [`REGIONS`].
     pub fn region(&self, index: usize) -> &[u8] {
         match index {

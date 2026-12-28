@@ -98,6 +98,9 @@ pub struct Gpu {
     line: u32,
     dot_clock: u64,
     frames: u64,
+
+    #[serde(skip)]
+    pub trace: crate::trace::Log,
 }
 
 impl Default for Gpu {
@@ -126,6 +129,7 @@ impl Default for Gpu {
             line: 0,
             dot_clock: 0,
             frames: 0,
+            trace: Default::default(),
         };
         gpu.reset();
         gpu
@@ -233,6 +237,8 @@ impl Gpu {
 
     fn finish_command(&mut self) {
         let words = std::mem::take(&mut self.command);
+        self.trace
+            .add(crate::trace::Kind::Gp0, 0, words.iter().copied());
         self.execute(&words);
         // Keep the allocation.
         self.command = words;
@@ -311,6 +317,8 @@ impl Gpu {
 
     /// GP1: display control.
     pub fn gp1(&mut self, word: u32) {
+        self.trace
+            .add(crate::trace::Kind::Gp1, 0, std::iter::once(word));
         let value = word & 0x00FF_FFFF;
         match (word >> 24) & 0x3F {
             0x00 => self.reset(),
