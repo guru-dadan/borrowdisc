@@ -63,6 +63,10 @@ pub const SPIN_UP_DELAY: u32 = CPU_CLOCK_HZ;
 /// table of contents.
 // UNVERIFIED: the share of the spin-up this takes.
 const CONTENTS_DELAY: u32 = SPIN_UP_DELAY / 2;
+/// How long the disc keeps turning after the lid is opened.
+// UNVERIFIED: the hardware log of ps1-tests `cdrom/disc-swap` shows the motor
+// bit still set on the first Getstat after opening, but not for how long.
+const SPIN_DOWN_DELAY: u32 = CPU_CLOCK_HZ / 4;
 
 /// Submode bits of a sector that goes to the audio decoder: audio and real time.
 const SUBMODE_XA: u8 = 0x44;
@@ -109,6 +113,8 @@ pub struct Cdrom {
     lid_open: bool,
     /// Cycles left until the drive is ready after closing the lid.
     spin_up: u32,
+    /// Cycles left until a disc stops turning under an opened lid.
+    spin_down: u32,
     /// Stays set after closing until `Getstat` reads it.
     shell_opened: bool,
     motor: bool,
@@ -150,6 +156,7 @@ impl Default for Cdrom {
             disc: None,
             lid_open: false,
             spin_up: 0,
+            spin_down: 0,
             shell_opened: false,
             motor: false,
             activity: Activity::Idle,
@@ -207,6 +214,7 @@ impl Cdrom {
     pub fn load(&mut self, disc: Option<Disc>) {
         self.lid_open = false;
         self.spin_up = 0;
+        self.spin_down = 0;
         self.motor = disc.is_some();
         self.disc = disc;
     }
@@ -230,8 +238,10 @@ impl Cdrom {
         // CDX 3 cheat disc stops the motor and then waits for the lid through
         // the kernel, which gives up for good on an error interrupt.
         if turning {
-            let stat = STAT_SHELL_OPEN | STAT_ERROR;
-            self.send(INT_ERROR, vec![stat, ERROR_LID]);
+            self.spin_down = SPIN_DOWN_DELAY;
+            // Only the error bit, as in the hardware log of `cdrom/disc-swap`.
+            // psx-spx says the shell bit is set here as well.
+            self.send(INT_ERROR, vec![STAT_ERROR, ERROR_LID]);
         }
     }
 
@@ -249,11 +259,13 @@ impl Cdrom {
         }
         self.lid_open = false;
         self.spin_up = SPIN_UP_DELAY;
+        self.spin_down = 0;
         self.position = 0;
         self.target = None;
     }
 
     pub fn tick(&mut self, cycles: u32, irq: &mut Irq) {
+        self.spin_down = self.spin_down.saturating_sub(cycles);
         if self.spin_up > 0 {
             self.spin_up = self.spin_up.saturating_sub(cycles);
             if self.spin_up == 0 {
@@ -335,7 +347,7 @@ impl Cdrom {
             Activity::Reading => STAT_READ,
             Activity::Playing => STAT_PLAY,
         };
-        if self.motor {
+        if self.motor || self.spin_down > 0 {
             stat |= STAT_MOTOR;
         }
         if self.shell_opened {

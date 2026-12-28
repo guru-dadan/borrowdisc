@@ -47,8 +47,9 @@ or another program is holding is waited for, for up to a minute.
 
 ## Settings
 
-**Play** and **Settings** at the top switch between the two pages; the game
-waits while you are in Settings. **Video** sets the shape and smoothing of the
+**Play**, **Games** and **Settings** at the top switch between the pages; the
+game waits while you are away from Play. **Games** lists every disc in the games
+folder, with a search, and **Insert** puts one in the deck. **Video** sets the shape and smoothing of the
 picture and whether to start in full screen, **Audio** the volume, **System**
 the BIOS, the memory cards and the save state slot, and **Folders and update**
 the data folder and new versions. The choices are kept in `settings.ini`.
@@ -90,11 +91,12 @@ starts as controller 1; the table shows its defaults.
 | Save state, load state | F5, F8 | |
 | Theater mode: a large screen under the menu | T (Esc leaves) | |
 | Full screen | F11 (Esc leaves) | |
+| Screenshot, saved in `screenshots` | F12 | |
 
 **Settings** at the top has **Controls**, with a drawing of each controller:
 click a button on it to give it another key or gamepad button, or set all
 gamepad buttons one after another. Buttons held down light up. The choice is kept
-in `controls.ini` in the data folder. L, T, F5, F8, F11 and Esc are taken by
+in `controls.ini` in the data folder. L, T, F5, F8, F11, F12 and Esc are taken by
 the window. A green dot or name is a button you set, grey is a default, red
 has nothing.
 

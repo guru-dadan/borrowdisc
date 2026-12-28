@@ -8,7 +8,9 @@ mod bindings;
 mod cheats;
 mod controls;
 mod deck;
+mod games;
 mod input;
+mod journal;
 mod prefs;
 mod scanner;
 mod settings;
@@ -51,9 +53,17 @@ enum Action {
     ToggleAnalog(usize),
     SaveState,
     LoadState,
-    ShowSettings(bool),
+    Show(Page),
+    Screenshot,
     ToggleFullscreen,
     ToggleTheater,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Play,
+    Games,
+    Settings,
 }
 
 /// What the data folder holds, read at start and on request.
@@ -137,9 +147,11 @@ struct App {
     /// the next start.
     audio: Option<Audio>,
     input: input::Input,
-    /// Whether the Settings page is shown instead of the Play page. The game
-    /// waits meanwhile.
-    settings_open: bool,
+    /// The game waits while another page than Play is shown.
+    shown: Page,
+    games: games::Games,
+    /// The last error written to the log.
+    logged_error: Option<String>,
     settings: settings::Settings,
     prefs: prefs::Prefs,
     scanner: scanner::Scanner,
@@ -177,7 +189,9 @@ impl App {
             texture: None,
             audio: None,
             input: input::Input::new(),
-            settings_open: false,
+            shown: Page::Play,
+            games: games::Games::default(),
+            logged_error: None,
             settings: settings::Settings::default(),
             prefs: prefs::Prefs::default(),
             scanner: scanner::Scanner::default(),
@@ -189,6 +203,7 @@ impl App {
             error: None,
         };
         app.load_choices();
+        app.log(&format!("BorrowDisc {} started", update::CURRENT));
         app
     }
 
@@ -246,6 +261,16 @@ impl App {
         }
     }
 
+    /// The file in the tray, for the log.
+    fn disc_name(&self) -> &str {
+        let file = self
+            .deck
+            .disc
+            .as_ref()
+            .and_then(|disc| disc.file.as_deref());
+        file.unwrap_or("none")
+    }
+
     /// The image of the disc in the tray. A sample disc has none, so to the
     /// console the tray is empty.
     fn image(&self) -> Result<Option<Image>, String> {
@@ -262,6 +287,7 @@ impl App {
             Effect::PowerOff => self.power_off(),
             Effect::Boot => {
                 self.power_off();
+                self.log(&format!("boot, disc: {}", self.disc_name()));
                 let result = match &self.library.bios {
                     Some(Ok(path)) => boot(path),
                     Some(Err(message)) => Err(message.clone()),
@@ -286,11 +312,15 @@ impl App {
                 }
             }
             Effect::OpenLid => {
+                if self.system.is_some() {
+                    self.log("lid opened");
+                }
                 if let Some(system) = &mut self.system {
                     system.bus.cdrom.open_lid();
                 }
             }
             Effect::CloseLid => {
+                self.log(&format!("lid closed, disc: {}", self.disc_name()));
                 let image = self.image();
                 if let Some(system) = &mut self.system {
                     match image {
@@ -333,17 +363,18 @@ impl App {
                     system.bus.sio.toggle_analog(port);
                 }
             }
+            Action::Screenshot => self.take_screenshot(),
             Action::SaveState => self.save_state(),
             Action::LoadState => self.load_state(),
-            Action::ShowSettings(open) => {
-                if open && !self.settings_open {
+            Action::Show(page) => {
+                if page != Page::Play && self.shown == Page::Play {
                     self.save_cards(Duration::ZERO);
                     for port in 0..bindings::PORTS {
                         self.input.rumble(port, [0; 2]);
                     }
                 }
                 self.input.capture = None;
-                self.settings_open = open;
+                self.shown = page;
             }
             // The window reports back what it is, so nothing is kept here.
             Action::ToggleFullscreen => self.toggle_fullscreen = true,
@@ -405,6 +436,41 @@ impl App {
         self.notice = Some((text.to_owned(), Instant::now()));
     }
 
+    fn take_screenshot(&mut self) {
+        let (Some(system), Some(data)) = (&self.system, &self.library.data) else {
+            return;
+        };
+        let frame = system.bus.gpu.frame();
+        let size = [frame.width, frame.height];
+        match journal::screenshot(data.root(), size, &frame.rgba) {
+            Ok(file) => self.notify(&format!("Saved screenshots/{file}.")),
+            Err(error) => self.notify(&format!("Cannot save the picture: {error}")),
+        }
+    }
+
+    /// A line in the log of the data folder. Without one there is no log.
+    fn log(&self, line: &str) {
+        if let Some(data) = &self.library.data {
+            // A log that cannot be written must not stop the console.
+            let _ = journal::log(data.root(), line);
+        }
+    }
+
+    fn games_page(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let discs: Vec<Disc> = self
+            .library
+            .games
+            .iter()
+            .map(|file| self.library.disc(file))
+            .collect();
+        let folder = self.library.data.as_ref().map(DataDir::games_dir);
+        let in_deck = self.deck.disc.as_ref();
+        if let Some(disc) = self.games.show(ui, &discs, folder.as_deref(), in_deck) {
+            actions.push(Action::Insert(disc));
+            actions.push(Action::Show(Page::Play));
+        }
+    }
+
     fn save_state(&mut self) {
         let (Some(system), Some(data)) = (&self.system, &self.library.data) else {
             return;
@@ -448,7 +514,7 @@ impl App {
 
     /// The console keeps running while the lid is open.
     fn emulating(&self) -> bool {
-        self.system.is_some() && !self.settings_open
+        self.system.is_some() && self.shown == Page::Play
     }
 
     fn emulate_frame(&mut self) {
@@ -570,12 +636,16 @@ impl App {
                     .color(theme::MUTED),
             );
             ui.add_space(20.0);
-            for (name, settings) in [("Play", false), ("Settings", true)] {
+            for (name, page) in [
+                ("Play", Page::Play),
+                ("Games", Page::Games),
+                ("Settings", Page::Settings),
+            ] {
                 let button = egui::Button::new(egui::RichText::new(name).size(17.0))
-                    .selected(self.settings_open == settings)
+                    .selected(self.shown == page)
                     .min_size(egui::vec2(110.0, 38.0));
                 if ui.add(button).clicked() {
-                    actions.push(Action::ShowSettings(settings));
+                    actions.push(Action::Show(page));
                 }
             }
         });
@@ -597,6 +667,7 @@ impl App {
         if let Some(system) = &self.system {
             add(ui, "Save (F5)", true, Action::SaveState);
             add(ui, "Load (F8)", true, Action::LoadState);
+            add(ui, "Screenshot (F12)", true, Action::Screenshot);
             // The Analog button of the controller, and its light.
             let sio = &system.bus.sio;
             let label = if sio.analog(0) {
@@ -806,9 +877,10 @@ impl App {
         self.header(ui, actions);
         self.update_notice(ui, actions);
         ui.add_space(GAP);
-        if self.settings_open {
-            self.settings_page(ui, actions);
-            return;
+        match self.shown {
+            Page::Play => {}
+            Page::Games => return self.games_page(ui, actions),
+            Page::Settings => return self.settings_page(ui, actions),
         }
         if self.theater {
             self.theater_page(ui, actions);
@@ -929,7 +1001,7 @@ impl eframe::App for App {
         }
         // The keyboard is the controller: no button may keep the focus, or
         // Enter and the arrows would press it.
-        if self.emulating() || self.settings_open {
+        if self.emulating() || self.shown == Page::Settings {
             ui.memory_mut(|memory| {
                 if let Some(focused) = memory.focused() {
                     memory.surrender_focus(focused);
@@ -938,13 +1010,13 @@ impl eframe::App for App {
         }
         let mut actions = Vec::new();
         // L opens and closes the lid.
-        let hotkeys = !self.settings_open;
-        // Esc leaves the Settings, unless a key is being waited for.
-        if self.settings_open
+        let hotkeys = self.shown == Page::Play;
+        // Esc leaves another page, unless a key is being waited for.
+        if !hotkeys
             && self.input.capture.is_none()
             && ui.input(|input| input.key_pressed(egui::Key::Escape))
         {
-            actions.push(Action::ShowSettings(false));
+            actions.push(Action::Show(Page::Play));
         }
         if hotkeys && ui.input(|input| input.key_pressed(egui::Key::L)) {
             actions.push(Action::ToggleLid);
@@ -965,13 +1037,14 @@ impl eframe::App for App {
             (egui::Key::F11, Action::ToggleFullscreen),
             (egui::Key::F5, Action::SaveState),
             (egui::Key::F8, Action::LoadState),
+            (egui::Key::F12, Action::Screenshot),
         ] {
             if hotkeys && ui.input(|input| input.key_pressed(key)) {
                 actions.push(action);
             }
         }
         // Full screen shows nothing but the television.
-        if fullscreen && !self.settings_open {
+        if fullscreen && self.shown == Page::Play {
             let frame = egui::Frame::NONE.fill(theme::SCREEN);
             egui::CentralPanel::default().frame(frame).show(ui, |ui| {
                 // The frame of the panel falls outside the window.
@@ -1005,6 +1078,12 @@ impl eframe::App for App {
                 }
                 ui.ctx().request_repaint();
             }
+        }
+        if self.error != self.logged_error {
+            if let Some(error) = &self.error {
+                self.log(&format!("error: {error}"));
+            }
+            self.logged_error = self.error.clone();
         }
         if std::mem::take(&mut self.toggle_fullscreen) {
             ui.ctx()

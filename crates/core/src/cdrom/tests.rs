@@ -142,8 +142,10 @@ fn opening_the_lid_while_reading_stops_with_an_error() {
     assert_eq!(drive.response().0, INT_DATA);
 
     drive.cdrom.open_lid();
-    let expected = vec![STAT_SHELL_OPEN | STAT_ERROR, ERROR_LID];
-    assert_eq!(drive.response(), (INT_ERROR, expected));
+    assert_eq!(drive.response(), (INT_ERROR, vec![STAT_ERROR, ERROR_LID]));
+    // The disc is still turning; the status then settles as on hardware.
+    assert_eq!(drive.get_stat(), STAT_SHELL_OPEN | STAT_MOTOR);
+    drive.cdrom.tick(SPIN_DOWN_DELAY, &mut drive.irq);
     // While open, reading the status does not clear the lid bit.
     assert_eq!(drive.get_stat(), STAT_SHELL_OPEN);
     assert_eq!(drive.get_stat(), STAT_SHELL_OPEN);

@@ -35,7 +35,7 @@ Setiap fase selesai kalau **kriteria selesai**-nya terpenuhi, bukan berdasarkan 
 
 - [x] `Documents/BorrowDisc` dengan subfolder dan `settings.ini`
 - [x] CLI memakai BIOS dari folder `bios/`
-- [ ] Memory card, save state, screenshot, dan log ditulis ke subfoldernya (menyusul fiturnya; memory card sudah)
+- [x] Memory card, save state, screenshot, dan log ditulis ke subfoldernya
 
 ## Fase 2: DMA, timer, interrupt, GPU dasar
 
@@ -69,7 +69,7 @@ Status: dengan BIOS SCPH-1001, intro 3D dan menu tampil, tombol Cross membuka la
 
 **Selesai kalau:** test `cdrom/disc-swap` lulus, dan game multi-disc bisa diganti discnya di tengah permainan.
 
-Status: perilaku tutup diuji dengan unit test, dan BIOS SCPH-1001 bisa mem-boot disc uji buatan sendiri lewat intro. Kriteria selesai belum terpenuhi: `cdrom/disc-swap` belum dijalankan, dan belum dicoba dengan game.
+Status: byte status `cdrom/disc-swap` sama dengan log konsol asli (baris terakhirnya berbeda kalimat), dan tukar disc dari disc cheat CDX 3 ke Metal Slug X bisa dimainkan. Belum dicoba dengan game multi-disc.
 
 ## Fase 5: Audio dan video
 
@@ -87,8 +87,8 @@ Status: intro BIOS SCPH-1001 menghasilkan suara (direkam lewat CLI `--audio`). `
 - [x] Save state (termasuk status tutup dan disc aktif; satu slot per disc)
 - [x] Analog dan DualShock dengan getar (protokol diuji dengan unit test; belum dicoba dengan game dan stik fisik)
 - [x] Format disc tambahan (CHD, ISO, M3U untuk multi-disc; CHD baru diuji dengan file kecil buatan test, belum dengan hasil `chdman`)
-- [ ] Pengaturan, daftar game, fullscreen (halaman pengaturan dan fullscreen sudah ada; daftar game belum)
-- [ ] Rilis pertama untuk Windows
+- [x] Pengaturan, daftar game, fullscreen
+- [x] Rilis pertama untuk Windows
 
 **Selesai kalau:** ada rilis yang bisa dipakai tanpa menyentuh terminal.
 

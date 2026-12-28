@@ -12,7 +12,15 @@ pub const ANALOG: usize = 16;
 pub const PORTS: usize = 2;
 
 /// Keys the window uses itself.
-pub const RESERVED_KEYS: [Key; 6] = [Key::L, Key::T, Key::F5, Key::F8, Key::F11, Key::Escape];
+pub const RESERVED_KEYS: [Key; 7] = [
+    Key::L,
+    Key::T,
+    Key::F5,
+    Key::F8,
+    Key::F11,
+    Key::F12,
+    Key::Escape,
+];
 
 /// Name in the file, name on screen, and the switch bit (none for Analog).
 pub const ACTIONS: [(&str, &str, u16); COUNT] = [
