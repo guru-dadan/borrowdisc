@@ -103,7 +103,7 @@ Debugger sederhana (disassembler, step, breakpoint) sebaiknya sudah dibuat sejak
 
 ## Fase 8: Performa dan lanjutan
 
-- [ ] Profiling, lalu recompiler (dynarec) x86-64 hanya jika memang dibutuhkan (profiling awal dengan Crash Warped, kira-kira: CPU 39%, timing video 15%, menggambar 15%, loop luar 12%, timer 9%, sisanya 10%; tiga perampingan kecil tidak mempercepat. PGO: Crash Warped dari 7,0 menjadi 4,5 ms per frame di core cepat dan dari 17,5 menjadi 9,6 ms di core hemat daya, hasil emulasi sama; sudah dipasang di workflow rilis dengan program latihan sendiri, belum dicoba di GitHub Actions)
+- [x] Profiling, lalu recompiler (dynarec) x86-64 hanya jika memang dibutuhkan (profiling awal dengan Crash Warped, kira-kira: CPU 39%, timing video 15%, menggambar 15%, loop luar 12%, timer 9%, sisanya 10%; tiga perampingan kecil tidak mempercepat. PGO: Crash Warped dari 7,0 menjadi 4,5 ms per frame di core cepat dan dari 17,5 menjadi 9,6 ms di core hemat daya, hasil emulasi sama; sudah dipasang di workflow rilis dengan program latihan sendiri, rilis 0.3.0 untuk Windows dan Linux berhasil dibangun dengannya, macOS belum dicoba; recompiler tidak diperlukan sekarang)
 - [ ] Renderer hardware dan upscaling
 - [x] Rewind (tahan F7; sampai satu menit, mati secara bawaan, mulai dari awal kalau disc diganti; belum dicoba sambil bermain)
 - [x] Build Linux dan macOS (dirilis lewat GitHub Actions)
@@ -112,12 +112,12 @@ Debugger sederhana (disassembler, step, breakpoint) sebaiknya sudah dibuat sejak
 
 Tiap PC menjalankan emulatornya sendiri; yang dikirim hanya input. Tidak perlu menunggu Fase 8 selesai. Lewat internet boleh dicoba, dengan latensi sebagai risiko pengguna.
 
-- [ ] Sambungkan dua PC di LAN (tuan rumah dan tamu)
-- [ ] Cek kesamaan versi, BIOS, dan disc sebelum mulai
-- [ ] Jalankan serempak: input pemain 1 dan 2 dengan jeda input yang bisa diatur
-- [ ] Samakan memory card dari tuan rumah, tanpa menimpa kartu milik tamu
-- [ ] Buka tutup dan ganti disc ikut tersinkron
-- [ ] Deteksi kalau kedua emulator mulai berbeda (desync)
+- [ ] Sambungkan dua PC di LAN (tuan rumah dan tamu) (sudah dibuat; baru diuji dengan dua aplikasi di satu PC, belum dua PC)
+- [x] Cek kesamaan versi, BIOS, dan disc sebelum mulai
+- [x] Jalankan serempak: input pemain 1 dan 2 dengan jeda input yang bisa diatur
+- [x] Samakan memory card dari tuan rumah, tanpa menimpa kartu milik tamu
+- [ ] Buka tutup dan ganti disc ikut tersinkron (sementara dikunci selama netplay)
+- [x] Deteksi kalau kedua emulator mulai berbeda (desync)
 
 **Selesai kalau:** dua PC di LAN bisa memainkan satu game berdua sampai tamat satu stage tanpa desync.
 

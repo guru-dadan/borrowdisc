@@ -2,6 +2,8 @@
 
 use borrowdisc_data::DataDir;
 
+use crate::netplay::{DEFAULT_DELAY, DELAYS};
+
 pub const STATE_SLOTS: u8 = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +29,10 @@ pub struct Prefs {
     pub gdb_server: bool,
     /// Whether moments are kept to go back to.
     pub rewind: bool,
+    /// The host that was last joined.
+    pub netplay_address: String,
+    /// Frames between pressing and the game seeing it, when hosting.
+    pub netplay_delay: u8,
 }
 
 impl Default for Prefs {
@@ -44,6 +50,8 @@ impl Default for Prefs {
             viewer: false,
             gdb_server: false,
             rewind: false,
+            netplay_address: String::new(),
+            netplay_delay: DEFAULT_DELAY,
         }
     }
 }
@@ -77,10 +85,14 @@ impl Prefs {
             viewer: yes("viewer", default.viewer),
             gdb_server: yes("gdb_server", default.gdb_server),
             rewind: yes("rewind", default.rewind),
+            netplay_address: value("netplay_address").unwrap_or_default(),
+            netplay_delay: number("netplay_delay")
+                .filter(|delay| DELAYS.contains(delay))
+                .unwrap_or(default.netplay_delay),
         }
     }
 
-    fn values(&self) -> [(&'static str, String); 13] {
+    fn values(&self) -> [(&'static str, String); 15] {
         let yes = |on: bool| if on { "yes" } else { "no" }.to_owned();
         [
             ("stretch", yes(self.stretch)),
@@ -96,6 +108,8 @@ impl Prefs {
             ("viewer", yes(self.viewer)),
             ("gdb_server", yes(self.gdb_server)),
             ("rewind", yes(self.rewind)),
+            ("netplay_address", self.netplay_address.clone()),
+            ("netplay_delay", self.netplay_delay.to_string()),
         ]
     }
 
@@ -130,6 +144,8 @@ mod tests {
             volume: 35,
             cards: [true, false],
             state_slot: 3,
+            netplay_address: "192.168.1.5".to_owned(),
+            netplay_delay: 4,
             ..Prefs::default()
         };
         let values = prefs.values();

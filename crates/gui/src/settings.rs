@@ -1,10 +1,14 @@
 //! The Settings page: the kinds of settings on the left, one of them on the
 //! right.
 
+use std::net::IpAddr;
+
 use eframe::egui::{self, RichText, Ui, vec2};
 
 use crate::controls::Controls;
 use crate::input::Input;
+use crate::netplay::{DELAYS, PORT};
+use crate::netplay_app::Request;
 use crate::prefs::{Prefs, STATE_SLOTS};
 use crate::{theme, update};
 
@@ -14,14 +18,16 @@ pub enum Category {
     Controls,
     Video,
     Audio,
+    Netplay,
     System,
     Folders,
 }
 
-const CATEGORIES: [(Category, &str); 5] = [
+const CATEGORIES: [(Category, &str); 6] = [
     (Category::Controls, "Controls"),
     (Category::Video, "Video"),
     (Category::Audio, "Audio"),
+    (Category::Netplay, "Netplay"),
     (Category::System, "System"),
     (Category::Folders, "Folders and update"),
 ];
@@ -33,6 +39,11 @@ pub struct About {
     /// The file named in the settings; `None` picks the only one there.
     pub bios: Option<String>,
     pub updating: bool,
+    /// What the netplay session is doing, if there is one.
+    pub netplay: Option<&'static str>,
+    pub netplay_ended: Option<String>,
+    /// The address of this computer, while there is a session.
+    pub address: Option<IpAddr>,
 }
 
 /// What the user did that the window has to act on.
@@ -44,6 +55,7 @@ pub struct Changes {
     pub open_folder: bool,
     pub rescan: bool,
     pub check_update: bool,
+    pub netplay: Option<Request>,
 }
 
 #[derive(Default)]
@@ -92,6 +104,7 @@ impl Settings {
                             }
                             Category::Video => changes.prefs = video(ui, prefs),
                             Category::Audio => changes.prefs = audio(ui, prefs),
+                            Category::Netplay => netplay_page(ui, prefs, about, &mut changes),
                             Category::System => system(ui, prefs, about, &mut changes),
                             Category::Folders => folders(ui, about, &mut changes),
                         }
@@ -136,6 +149,55 @@ fn audio(ui: &mut Ui, prefs: &mut Prefs) -> bool {
     let response = ui.add_enabled(!prefs.muted, slider);
     // A drag is saved once it ends.
     muted || response.drag_stopped() || (response.changed() && !response.dragged())
+}
+
+fn netplay_page(ui: &mut Ui, prefs: &mut Prefs, about: &About, changes: &mut Changes) {
+    let before = prefs.clone();
+    title(ui, "Netplay");
+    ui.label(
+        RichText::new(
+            "Two computers on one network, with the same BorrowDisc, BIOS and disc \
+             in the tray. Each player uses their own Controller 1. The guest is \
+             player 2 and plays with the host's memory cards.",
+        )
+        .color(theme::MUTED),
+    );
+    if let Some(status) = about.netplay {
+        ui.label(RichText::new(status).strong());
+        if let Some(address) = about.address {
+            ui.label(format!("Address of this computer: {address}"));
+        }
+        if ui.button("Leave").clicked() {
+            changes.netplay = Some(Request::Leave);
+        }
+        return;
+    }
+    ui.separator();
+    ui.add(egui::Slider::new(&mut prefs.netplay_delay, DELAYS).text("Input delay in frames"));
+    ui.label(
+        RichText::new("The host's choice counts. Raise it if the game stutters.")
+            .color(theme::MUTED),
+    );
+    if ui.button("Host a game").clicked() {
+        changes.netplay = Some(Request::Host);
+    }
+    ui.separator();
+    ui.label("Address of the host");
+    let field = ui.add(
+        egui::TextEdit::singleline(&mut prefs.netplay_address)
+            .hint_text(format!("192.168.1.5 (port {PORT})"))
+            .desired_width(260.0),
+    );
+    let ready = !prefs.netplay_address.trim().is_empty();
+    if ui.add_enabled(ready, egui::Button::new("Join")).clicked() {
+        changes.netplay = Some(Request::Join);
+    }
+    if let Some(reason) = &about.netplay_ended {
+        ui.label(RichText::new(reason).strong());
+    }
+    // Saved once typed or dragged, not at every step.
+    let busy = field.has_focus() || ui.input(|input| input.pointer.any_down());
+    changes.prefs = *prefs != before && !busy || field.lost_focus() || changes.netplay.is_some();
 }
 
 fn system(ui: &mut Ui, prefs: &mut Prefs, about: &About, changes: &mut Changes) {

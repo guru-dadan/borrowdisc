@@ -7,6 +7,7 @@ use gilrs::{Axis, Button, EventType, Gamepad, GamepadId, Gilrs};
 use crate::bindings::{ACTIONS, ANALOG, PORTS, PadButton, Ports, RESERVED_KEYS};
 
 /// What the player is doing right now.
+#[derive(Clone, Copy)]
 pub struct State {
     pub buttons: u16,
     /// Right x and y, then left x and y, as the controller sends them.

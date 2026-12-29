@@ -45,6 +45,16 @@ without that click. Linux needs `curl`.
 On Windows, close other BorrowDisc windows first. A file that an antivirus
 or another program is holding is waited for, for up to a minute.
 
+## Netplay
+
+Two computers on one local network can play together. Both need the same
+version of BorrowDisc, the same BIOS and the same disc in the tray. On one,
+open **Settings**, **Netplay** and click **Host a game**; on the other, type
+the address shown there and click **Join**. The guest is player 2 and plays
+with the host's memory cards; the guest's own cards are not changed. Windows
+may ask whether to allow the host on your network. While playing, the lid,
+the disc and loading a state are locked.
+
 ## Settings
 
 **Play**, **Games** and **Settings** at the top switch between the pages; the

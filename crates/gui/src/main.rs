@@ -14,6 +14,8 @@ mod gdb;
 mod input;
 mod journal;
 mod memory;
+mod netplay;
+mod netplay_app;
 mod prefs;
 mod rewinder;
 mod scanner;
@@ -182,6 +184,7 @@ struct App {
     debugger: Debugger,
     gdb: Option<gdb::Server>,
     rewinder: rewinder::Rewinder,
+    netplay: netplay_app::Netplay,
     toggle_fullscreen: bool,
     /// The screen takes the whole window below the header.
     theater: bool,
@@ -228,6 +231,7 @@ impl App {
             debugger: Debugger::default(),
             gdb: None,
             rewinder: rewinder::Rewinder::default(),
+            netplay: netplay_app::Netplay::default(),
             toggle_fullscreen: false,
             theater: false,
             next_frame: Instant::now(),
@@ -276,6 +280,10 @@ impl App {
 
     /// Writes the cards that have not changed for `pause`.
     fn save_cards(&mut self, pause: Duration) {
+        // A netplay guest has the host's cards in: its own stay as they are.
+        if self.netplay.borrowed {
+            return;
+        }
         let (Some(system), Some(data)) = (&mut self.system, &self.library.data) else {
             return;
         };
@@ -389,6 +397,10 @@ impl App {
     }
 
     fn apply(&mut self, action: Action) {
+        if self.netplay_forbids(&action) {
+            self.notify("Not during netplay. Leave under Settings, Netplay.");
+            return;
+        }
         match action {
             Action::Boot => {
                 let effect = self.deck.power_on();
@@ -408,7 +420,10 @@ impl App {
                 self.deck = Deck::default();
             }
             Action::ToggleAnalog(port) => {
-                if let Some(system) = &mut self.system {
+                if self.netplay_running() {
+                    // Goes to both consoles with the input.
+                    self.netplay.analog = true;
+                } else if let Some(system) = &mut self.system {
                     system.bus.sio.toggle_analog(port);
                 }
             }
@@ -571,7 +586,8 @@ impl App {
 
     /// The console keeps running while the lid is open.
     fn emulating(&self) -> bool {
-        self.system.is_some() && self.shown == Page::Play
+        // Netplay goes on behind other pages: the other player is waiting.
+        self.system.is_some() && (self.shown == Page::Play || self.netplay_running())
     }
 
     /// Runs one frame of the console and returns how long it lasts there.
@@ -593,6 +609,7 @@ impl App {
         }
         self.save_cards(CARD_PAUSE);
         if self.prefs.rewind
+            && self.netplay.session.is_none()
             && let Some(system) = &mut self.system
         {
             self.rewinder.frame(system);
@@ -608,16 +625,18 @@ impl App {
 
     /// Whether the debugger drives the console, which is slower.
     fn debugging(&self) -> bool {
-        self.gdb.as_ref().is_some_and(gdb::Server::connected)
-            || self.prefs.viewer
-                && (self.viewer.wants_debugger()
-                    || !self.debugger.breakpoints().is_empty()
-                    || self.debugger.stopped().is_some())
+        // Stopping or changing one console would part it from the other.
+        self.netplay.session.is_none()
+            && (self.gdb.as_ref().is_some_and(gdb::Server::connected)
+                || self.prefs.viewer
+                    && (self.viewer.wants_debugger()
+                        || !self.debugger.breakpoints().is_empty()
+                        || self.debugger.stopped().is_some()))
     }
 
     /// Starts or stops the GDB server as the settings say, and serves it.
     fn serve_gdb(&mut self, ctx: &egui::Context) {
-        if !self.prefs.gdb_server {
+        if !self.prefs.gdb_server || self.netplay.session.is_some() {
             if self.gdb.take().is_some() {
                 self.debugger.resume();
             }
@@ -649,7 +668,7 @@ impl App {
         let Some(system) = &mut self.system else {
             return false;
         };
-        if !(held && self.prefs.rewind) {
+        if !(held && self.prefs.rewind) || self.netplay.session.is_some() {
             return false;
         }
         if self.rewinder.back(system) {
@@ -715,6 +734,9 @@ impl App {
                 .unwrap_or_default(),
             bios: data.and_then(|data| data.setting("bios").ok().flatten()),
             updating: self.updater.busy(),
+            netplay: self.netplay.session.as_ref().map(|s| s.status()),
+            netplay_ended: self.netplay.ended.clone(),
+            address: self.netplay.address,
         }
     }
 
@@ -739,6 +761,9 @@ impl App {
                 Err(error) => self.notify(&format!("Cannot save the settings: {error}")),
             }
         }
+        if let Some(request) = changes.netplay {
+            self.netplay_request(request);
+        }
         for (asked, action) in [
             (changes.open_folder, Action::OpenFolder),
             (changes.rescan, Action::Rescan),
@@ -761,6 +786,9 @@ impl App {
 
     /// Puts the memory cards in or takes them out of a running console.
     fn change_cards(&mut self) {
+        if self.netplay.session.is_some() {
+            return;
+        }
         let (Some(system), Some(data)) = (&mut self.system, &self.library.data) else {
             return;
         };
@@ -804,6 +832,9 @@ impl App {
     /// Puts changed cards back into a running console, which sees them as
     /// newly inserted.
     fn read_cards_again(&mut self, slots: [bool; 2]) {
+        if self.netplay.session.is_some() {
+            return;
+        }
         let (Some(system), Some(data)) = (&mut self.system, &self.library.data) else {
             return;
         };
@@ -1156,6 +1187,7 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
         self.serve_gdb(ctx);
+        self.netplay_poll(ctx);
         // With its window closed, nobody could let a stopped console go on.
         if !self.debugging() {
             self.debugger.resume();
@@ -1164,6 +1196,13 @@ impl eframe::App for App {
             self.rewinder.clear();
         }
         if !self.emulating() {
+            return;
+        }
+        if self.netplay_running() {
+            self.netplay_frames(ctx);
+            return;
+        }
+        if self.netplay.session.as_ref().is_some_and(|s| s.holding()) {
             return;
         }
         if self.rewinding(ctx) {
@@ -1231,7 +1270,9 @@ impl eframe::App for App {
         }
         // The keyboard is the controller: no button may keep the focus, or
         // Enter and the arrows would press it.
-        if self.emulating() || self.shown == Page::Settings {
+        let typing =
+            self.shown == Page::Settings && self.settings.category == settings::Category::Netplay;
+        if !typing && (self.emulating() || self.shown == Page::Settings) {
             ui.memory_mut(|memory| {
                 if let Some(focused) = memory.focused() {
                     memory.surrender_focus(focused);
@@ -1316,9 +1357,14 @@ impl eframe::App for App {
             system.set_tracing(self.prefs.viewer && self.viewer.wants_commands());
         }
         if self.prefs.viewer
-            && !self
-                .viewer
-                .show(ui.ctx(), self.system.as_mut(), &mut self.debugger)
+            && !self.viewer.show(
+                ui.ctx(),
+                // Nothing may be changed in a console that has a twin.
+                self.system
+                    .as_mut()
+                    .filter(|_| self.netplay.session.is_none()),
+                &mut self.debugger,
+            )
         {
             self.prefs.viewer = false;
             self.save_prefs();
