@@ -115,6 +115,10 @@ core::arch::global_asm!(
     "move $30, $29",
     "jal handle_exception",
     "move $4, $26",
+    // Out through the start of it in RAM, which a program may have replaced.
+    "li $26, 0x80000500",
+    "jr $26",
+    "nop",
     // ReturnFromException: from the current thread, all but r26.
     ".globl __return_from_exception",
     "__return_from_exception:",

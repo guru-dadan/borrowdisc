@@ -125,6 +125,17 @@ fn fail(error: u32) -> u32 {
     u32::MAX
 }
 
+/// Turns interrupts on, as `ExitCriticalSection` does. SCPH-1001 leaves them
+/// on after it has started the controllers or the drive.
+pub fn interrupts_on() {
+    let status: u32;
+    // SAFETY: reads and writes the status register.
+    unsafe {
+        core::arch::asm!("mfc0 $8, $12", "nop", out("$8") status);
+        core::arch::asm!("mtc0 $8, $12", "nop", in("$8") status | 0x401);
+    }
+}
+
 /// Runs without interrupts, so that the handlers of a program, which may read
 /// controllers through the same port, do not break into a transfer.
 pub fn alone<T>(work: impl FnOnce() -> T) -> T {

@@ -5,6 +5,7 @@ use core::ptr::{null, null_mut, read_volatile, write_volatile};
 
 use crate::format::__printf as printf;
 use crate::{cache, card, events, exceptions, exec, files, pad, patches};
+use patches::{add_device, remove_device};
 
 /// # Safety
 /// The tables have room for 0xC0, 0x60 and 0x20 functions.
@@ -22,7 +23,7 @@ pub unsafe fn install(a: *mut usize, b: *mut usize, c: *mut usize) {
         0x41 => load_test, 0x42 => load, 0x43 => exec, 0x51 => load_exec,
         0x54 => cd_init, 0x55 => nothing, 0x56 => nothing, 0x71 => cd_init,
         0x00 => file_open, 0x01 => lseek, 0x02 => read, 0x03 => write, 0x04 => file_close,
-        0xA4 => first_sector, 0xA5 => read_sector, 0xAB => info, 0xAC => load_card,
+        0xA4 => first_sector, 0xA6 => cd_status, 0xA5 => read_sector, 0xAB => info, 0xAC => load_card,
         0x0E => abs, 0x0F => abs, 0x10 => atoi, 0x11 => atoi,
         0x15 => strcat, 0x16 => strncat, 0x17 => strcmp, 0x18 => strncmp,
         0x19 => strcpy, 0x1A => strncpy, 0x1B => strlen,
@@ -44,6 +45,7 @@ pub unsafe fn install(a: *mut usize, b: *mut usize, c: *mut usize) {
         0x32 => file_open, 0x33 => lseek, 0x34 => read, 0x35 => write,
         0x36 => file_close, 0x41 => format, 0x42 => firstfile, 0x43 => nextfile,
         0x44 => rename, 0x45 => erase,
+        0x47 => add_device, 0x48 => remove_device,
         0x4A => nothing, 0x4B => nothing, 0x4C => nothing, 0x4E => card_write,
         0x4F => card_read, 0x50 => nothing, 0x54 => last_error, 0x55 => file_error,
         0x58 => nothing, 0x5C => status, 0x5D => status, 0x56 => c_table, 0x57 => b_table,
@@ -53,6 +55,9 @@ pub unsafe fn install(a: *mut usize, b: *mut usize, c: *mut usize) {
     // A block of RAM, for the games that patch around this function.
     // SAFETY: a number within the table.
     unsafe { write_volatile(b.add(0x5B), patches::install() as usize) }
+    // What a program may call to set the kernel up again is done at once.
+    set!(c, 0x00 => nothing, 0x01 => nothing, 0x07 => nothing, 0x08 => nothing);
+    set!(c, 0x0C => nothing, 0x12 => nothing, 0x1C => nothing);
     set!(c, 0x02 => enqueue, 0x03 => dequeue, 0x0A => change_acknowledge);
 }
 
@@ -67,7 +72,7 @@ use exceptions::{
     change_acknowledge, dequeue, enqueue, hook, reset_hook,
 };
 use exec::{__exec as exec, load, load_exec, load_test};
-use files::{change_folder, first_sector, init as cd_init, read_sector};
+use files::{change_folder, first_sector, init as cd_init, read_sector, status as cd_status};
 use pad::{buttons, init as init_pad, simple as pad_init, start as start_pad, stop as stop_pad};
 
 /// The three timers, ten halfword registers apart.
@@ -183,7 +188,7 @@ extern "C" fn c_table() -> u32 {
 }
 
 extern "C" fn b_table() -> u32 {
-    (&raw const crate::B_TABLE) as u32
+    crate::B_TABLE as u32
 }
 
 /// Printing goes to a debugging port that a console does not have; emulators

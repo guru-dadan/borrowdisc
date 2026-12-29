@@ -22,6 +22,7 @@ mod events;
 mod exceptions;
 mod exec;
 mod files;
+mod fixed;
 mod format;
 mod kernel;
 mod pad;
@@ -66,9 +67,9 @@ core::arch::global_asm!(
     "sltiu $8, $9, 0x60",
     "beqz $8, __missing_b",
     "sll $8, $9, 2",
-    "la $10, B_TABLE",
+    "lui $10, 0x8000",
     "addu $8, $8, $10",
-    "lw $8, 0($8)",
+    "lw $8, 0x800($8)",
     "nop",
     "jr $8",
     "nop",
@@ -113,9 +114,14 @@ unsafe extern "C" {
 }
 
 const A_TABLE: *mut usize = 0x8000_0200 as *mut usize;
+const B_TABLE: *mut usize = 0x8000_0800 as *mut usize;
+/// `B(17h)` and the way to the B functions, in RAM below 1000h: a program
+/// follows the vector at B0h to the second instruction of the function there,
+/// takes the table from it and `B(17h)` from the table, and writes over the
+/// start of that function.
+const RETURN: u32 = 0x8000_0500;
+const DISPATCH_B: u32 = 0x8000_05E0;
 
-#[unsafe(no_mangle)]
-static mut B_TABLE: [usize; 0x60] = [0; 0x60];
 #[unsafe(no_mangle)]
 static mut C_TABLE: [usize; 0x20] = [0; 0x20];
 
@@ -182,13 +188,47 @@ unsafe fn clear_variables() {
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn __start() -> ! {
-    set_up_memory();
-    // SAFETY: nothing has run that could use a static or kernel memory.
+/// Puts the start of `ReturnFromException` and of the B functions into RAM.
+///
+/// # Safety
+/// Nothing may be using that memory.
+unsafe fn set_up_low_memory() {
+    // SAFETY: promised by the caller.
+    unsafe {
+        // The first five instructions leave the current thread in r26; a
+        // program that replaces them comes back after them.
+        for (n, word) in [
+            0x241A_0100, // li    r26, 100h
+            0x8F5A_0008, // lw    r26, 8(r26)
+            0,
+            0x8F5A_0000, // lw    r26, 0(r26)
+            0,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            store(RETURN + 4 * n as u32, word);
+        }
+        jump_at(
+            RETURN + 0x14,
+            27,
+            exceptions::__return_from_exception as *const () as usize,
+        );
+        store(DISPATCH_B, 0x3C08_8000); // lui   r8, 8000h
+        store(DISPATCH_B + 4, 0x2508_0000 | (B_TABLE as u32 & 0xFFF)); // addiu
+        jump_at(DISPATCH_B + 8, 8, __call_b as *const () as usize);
+    }
+}
+
+/// Gives the kernel its variables, tables and vectors.
+///
+/// # Safety
+/// With interrupts off, and nothing of the kernel in use.
+unsafe fn set_up_kernel() {
+    // SAFETY: promised by the caller.
     unsafe {
         clear_variables();
-        let b_table = &raw mut B_TABLE as *mut usize;
+        let b_table = B_TABLE;
         for n in 0..0xC0 {
             write_volatile(A_TABLE.add(n), __missing_a as *const () as usize);
         }
@@ -213,9 +253,19 @@ extern "C" fn __start() -> ! {
             exceptions::__exception as *const () as usize,
         );
         jump_at(0x8000_00A0, 8, __call_a as *const () as usize);
-        jump_at(0x8000_00B0, 8, __call_b as *const () as usize);
+        jump_at(0x8000_00B0, 8, DISPATCH_B as usize);
+        set_up_low_memory();
+        write_volatile(b_table.add(0x17), RETURN as usize);
+        cache::__flush_cache();
         jump_at(0x8000_00C0, 8, __call_c as *const () as usize);
     }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn __start() -> ! {
+    set_up_memory();
+    // SAFETY: nothing has run that could use a static or kernel memory.
+    unsafe { set_up_kernel() }
     print(concat!("BorrowBios ", env!("CARGO_PKG_VERSION"), "\n").as_bytes());
     start_shell()
 }

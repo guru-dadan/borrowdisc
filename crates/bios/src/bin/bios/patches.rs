@@ -65,6 +65,57 @@ extern "C" fn unused() -> u32 {
     0
 }
 
+/// `B(47h)`: copies a program's device into a free place of the table and
+/// starts it.
+pub extern "C" fn add_device(info: *const u32) -> u32 {
+    let table = (&raw mut TABLE).cast::<u32>();
+    for n in 0..DEVICES {
+        let device = table.wrapping_add(n * DEVICE);
+        // SAFETY: a device of the table, and the program's words.
+        unsafe {
+            if read_volatile(device) != 0 {
+                continue;
+            }
+            for word in 0..DEVICE {
+                write_volatile(device.add(word), read_volatile(info.add(word)));
+            }
+            // UNVERIFIED: psx-spx gives the layout but not when the function
+            // at 10h is called.
+            let start = read_volatile(device.add(4));
+            if start != 0 {
+                core::mem::transmute::<usize, extern "C" fn()>(start as usize)();
+            }
+        }
+        return 1;
+    }
+    0
+}
+
+/// `B(48h)`: frees the place of the device with this name.
+pub extern "C" fn remove_device(name: *const u8) -> u32 {
+    let table = (&raw mut TABLE).cast::<u32>();
+    for n in 0..DEVICES {
+        let device = table.wrapping_add(n * DEVICE);
+        // SAFETY: a device of the table; both names end in a zero.
+        unsafe {
+            let mut here = read_volatile(device) as *const u8;
+            if here.is_null() {
+                continue;
+            }
+            let mut wanted = name;
+            while read_volatile(here) == read_volatile(wanted) {
+                if read_volatile(here) == 0 {
+                    write_volatile(device, 0);
+                    return 1;
+                }
+                here = here.add(1);
+                wanted = wanted.add(1);
+            }
+        }
+    }
+    0
+}
+
 fn devices() {
     let table = (&raw mut TABLE).cast::<u32>();
     for (n, (name, flags, block)) in [

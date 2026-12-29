@@ -61,6 +61,20 @@ fn open_file(path: &core::ffi::CStr, mode: u32) -> u32 {
     unsafe { open(path.as_ptr().cast(), mode) }
 }
 
+/// Turns interrupts off, calls, and prints whether they are on afterwards.
+fn interrupts(label: &[u8], call: impl FnOnce()) {
+    let status: u32;
+    // SAFETY: `EnterCriticalSection`.
+    unsafe { core::arch::asm!("li $4, 1", "syscall", out("$4") _) };
+    call();
+    // SAFETY: reads the status register; then `ExitCriticalSection`.
+    unsafe {
+        core::arch::asm!("mfc0 $8, $12", "nop", out("$8") status);
+        core::arch::asm!("li $4, 2", "syscall", out("$4") _);
+    }
+    line(label, status & 0x401);
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn main() -> ! {
     let first = (&raw mut PAD).cast::<u8>();
@@ -74,6 +88,7 @@ extern "C" fn main() -> ! {
         first.write_bytes(0xAA, 128);
         init_pad(first, 0x22, second, 0x22);
         pads(b"after init");
+        start_pad();
         start_pad();
         wait();
         pads(b"after start");
@@ -139,6 +154,21 @@ extern "C" fn main() -> ! {
         data.write_bytes(0, 4096);
         line(b"read sector", cd_read_sector(1, 16, data));
         line(b"word", data.cast::<u32>().read_volatile());
+    }
+    // SAFETY: the same buffers as above.
+    unsafe {
+        interrupts(b"init pad leaves", || {
+            init_pad(first, 0x22, first.add(64), 0x22);
+        });
+        interrupts(b"start pad leaves", || {
+            start_pad();
+        });
+        stop_pad();
+        interrupts(b"pad init leaves", || {
+            pad_init(0x2000_0001, buttons, 0, 0);
+        });
+        stop_pad();
+        interrupts(b"cd init leaves", || cd_init());
     }
     print(b"end\n");
     loop {

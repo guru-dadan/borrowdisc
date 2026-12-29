@@ -4,7 +4,7 @@
 
 use core::ptr::{read_volatile, write_volatile};
 
-use crate::card::alone;
+use crate::card::{alone, interrupts_on};
 use crate::disc::{self, Extent, SECTOR};
 
 /// The folder that names without a leading `\` are in; zero for the root.
@@ -73,9 +73,15 @@ pub unsafe fn read(first: u32, count: u32, to: *mut u8) -> bool {
     drive(|| unsafe { disc::read_sectors(first, count, to) })
 }
 
+/// `CdGetStatus`: the status byte of the drive, or -1.
+pub extern "C" fn status() -> u32 {
+    drive(disc::status).map_or(u32::MAX, u32::from)
+}
+
 /// `_96_init`: gets the drive ready.
 pub extern "C" fn init() {
     drive(disc::start);
+    interrupts_on();
 }
 
 pub extern "C" fn change_folder(path: *const u8) -> u32 {

@@ -79,6 +79,28 @@ pub fn start() -> bool {
     response() == ACKNOWLEDGED
 }
 
+/// The status byte of the drive, by `Getstat`. Asking clears the bit that
+/// tells the lid was open, once it is closed again.
+pub fn status() -> Option<u8> {
+    send(0x01, &[]);
+    write(BANK, 1);
+    let mut kind = 0;
+    for _ in 0..10_000_000 {
+        kind = read(PORT_3) & 7;
+        if kind != 0 {
+            break;
+        }
+    }
+    write(BANK, 0);
+    let status = (read(BANK) & 0x20 != 0).then(|| read(PORT_1));
+    write(BANK, 1);
+    while read(BANK) & 0x20 != 0 {
+        read(PORT_1);
+    }
+    write(PORT_3, 0x1F);
+    status.filter(|_| kind == ACKNOWLEDGED)
+}
+
 fn to_bcd(value: u32) -> u8 {
     (value / 10 * 16 + value % 10) as u8
 }
@@ -201,10 +223,14 @@ pub fn open(root: Extent, path: &[u8]) -> Option<Extent> {
 }
 
 /// What SYSTEM.CNF says to start, and where its stack begins.
-struct Boot {
+pub struct Boot {
     path: [u8; 64],
     length: usize,
-    stack: u32,
+    /// The name with its device, ending in a zero.
+    pub whole: [u8; 64],
+    pub threads: u32,
+    pub events: u32,
+    pub stack: u32,
 }
 
 fn hex(text: &[u8]) -> u32 {
@@ -213,10 +239,13 @@ fn hex(text: &[u8]) -> u32 {
         .fold(0, |value, digit| value << 4 | digit)
 }
 
-fn settings(text: &[u8]) -> Boot {
+pub fn settings(text: &[u8]) -> Boot {
     let mut boot = Boot {
         path: [0; 64],
         length: 0,
+        whole: [0; 64],
+        threads: 4,
+        events: 0x10,
         stack: 0x801F_FF00,
     };
     for line in text.split(|&byte| byte == b'\n' || byte == b'\r' || byte == 0) {
@@ -226,7 +255,17 @@ fn settings(text: &[u8]) -> Boot {
         let (name, value) = (line[..equals].trim_ascii(), line[equals + 1..].trim_ascii());
         if name.eq_ignore_ascii_case(b"STACK") {
             boot.stack = hex(value);
+        } else if name.eq_ignore_ascii_case(b"TCB") {
+            boot.threads = hex(value);
+        } else if name.eq_ignore_ascii_case(b"EVENT") {
+            boot.events = hex(value);
         } else if name.eq_ignore_ascii_case(b"BOOT") {
+            let named = value
+                .split(|byte| byte.is_ascii_whitespace())
+                .next()
+                .unwrap_or(value);
+            let kept = named.len().min(boot.whole.len() - 1);
+            boot.whole[..kept].copy_from_slice(&named[..kept]);
             // Without the device, and without what may follow as arguments.
             let value = match value.iter().position(|&byte| byte == b':') {
                 Some(colon) => &value[colon + 1..],

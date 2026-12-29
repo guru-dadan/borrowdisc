@@ -6,7 +6,7 @@
 
 use core::ptr::{read_volatile, write_volatile};
 
-use crate::card::{exchange, talk};
+use crate::card::{exchange, interrupts_on, talk};
 use crate::patches;
 
 const I_STAT: *mut u32 = 0x1F80_1070 as *mut u32;
@@ -60,6 +60,7 @@ pub extern "C" fn start() -> u32 {
     pads.keeping = 0;
     // SAFETY: registers of the interrupt controller.
     unsafe { write_volatile(I_MASK, read_volatile(I_MASK) | VBLANK) }
+    interrupts_on();
     1
 }
 
