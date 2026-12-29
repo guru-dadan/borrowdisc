@@ -65,6 +65,7 @@ enum Action {
     CheckUpdate,
     DownloadCovers,
     Update(String),
+    CloseUpdateNotice,
     ToggleAnalog(usize),
     SaveState,
     LoadState,
@@ -495,6 +496,7 @@ impl App {
             }
             Action::CheckUpdate => self.updater = update::Updater::check(true),
             Action::Update(version) => self.updater.download(version),
+            Action::CloseUpdateNotice => self.updater.state = update::State::Idle,
             Action::DownloadCovers => self.download_covers(),
             Action::Rescan => {
                 self.covers.forget();
@@ -1033,6 +1035,13 @@ impl App {
                             "Downloads the new version, installs it and restarts BorrowDisc.";
                         if ui.add(button).on_hover_text(hint).clicked() {
                             actions.push(Action::Update(version.clone()));
+                        }
+                    }
+                    // Work under way would be lost with the notice.
+                    if !self.updater.busy() {
+                        let close = view::button("Close", theme::HOVER, theme::INK);
+                        if ui.add(close).clicked() {
+                            actions.push(Action::CloseUpdateNotice);
                         }
                     }
                 });

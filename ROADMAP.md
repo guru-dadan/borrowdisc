@@ -128,22 +128,22 @@ Nanti, setelah netplay dua pemain lancar di dua PC (bukan syarat selesainya fase
 
 **Selesai kalau:** dua PC di LAN bisa memainkan satu game berdua sampai tamat satu stage tanpa desync.
 
-## Fase 10: BIOS bawaan
+## Fase 10: Kernel bawaan
 
-BIOS buatan sendiri yang ikut di aplikasi, sehingga pengguna tidak perlu mencari BIOS. BIOS asli tetap bisa dipilih. Ditulis dari nol berdasarkan dokumentasi: kode, logo, dan huruf dari BIOS Sony tidak boleh disalin. Alat kompilasinya diputuskan sebelum mulai.
+- [x] Boot: inisialisasi hardware dan memuat program dari disc
+- [x] Fungsi teks, memori, angka, dan acak
+- [x] Exception, interrupt, event, critical section, timer, setjmp
+- [x] Controller, termasuk tambalan controller dari game
+- [ ] Thread dan malloc
+- [x] File di disc dan memory card: buka, baca, tulis, hapus, ganti nama, format, daftar file
+- [ ] Fungsi CD-ROM asinkron, pengganti sektor rusak, dan undelete
+- [ ] Huruf bawaan untuk game
+- [x] Uji banding dengan program uji sendiri
+- [ ] Uji game satu per satu dan catat daftar kompatibilitas
+- [ ] Simpan ke memory card dari dalam game
+- [x] Tukar disc dengan disc cheat
 
-Sudah diputuskan: Rust stable biasa, dengan `core` dibangun ulang untuk PS1 (`crates/bios/build.sh`, komponen `rust-src`). Caranya: program uji memanggil fungsi kernel, lalu keluarannya dengan BIOS kita dibandingkan dengan BIOS konsol.
-
-Kemajuan: BIOS sudah boot sampai layar polos dan bisa menjalankan PS-EXE lewat emulator. Fungsi teks, memori, angka, dan acak, serta exception, interrupt, event, critical section, timer, dan setjmp sudah ada, dan keluaran program ujinya sama dengan SCPH-1001 (dibandingkan di emulator kita, belum di konsol). BIOS juga sudah membaca SYSTEM.CNF dan menjalankan program dari disc: Metal Slug X sampai bermain di stage 1 dan Crash Warped sampai cutscene (di runner tanpa jendela, dengan tombol otomatis). Belum ada: thread (OpenTh, ChangeTh), fungsi controller, fungsi file disc, malloc, dan huruf. Memory card sudah ada: buka, baca, tulis, hapus, ganti nama, format, dan daftar file. Isi kartu hasil cardtest.exe sama byte demi byte dengan hasil SCPH-1001 (di emulator kita); yang berbeda, SCPH-1001 tidak terlihat mengirim event setelah baca atau tulis satu sektor mentah, sedangkan BIOS kita mengirimnya sesuai psx-spx. Layar Load Game Crash Warped membaca kartu; menyimpan dari dalam game belum dicoba. Belum ada: pengganti sektor rusak dan undelete. BIOS ini sudah menjadi BIOS bawaan aplikasi (dipakai bila tidak ada file BIOS, atau dipilih di Settings) dan menunggu sampai ada disc. LoadTest, Load, Exec, LoadExec, dan FlushCache sudah ada; keluaran exectest.exe sama dengan SCPH-1001 (di emulator kita). Fungsi controller dan file disc juga sudah ada (iotest.exe). Tambalan controller dari game dan daftar perangkat sudah ditangani; GameShark CDX 1 sampai 7 dan Action Replay 4.20/4.21 pada disc yang dicoba sampai ke menunya, dan cheat CDX 3 bekerja di Metal Slug X (Japan) setelah ganti disc (di emulator kita). Disc cheat itu memanggil alamat tetap di ROM; di alamat itu ada fungsi buatan kita (`fixed.rs`). Variabel kernel harus tetap di 1000h-75E0h: di atasnya dipakai disc cheat dan sebagian game.
-
-- [x] Boot: inisialisasi hardware dan memuat executable dari disc
-- [ ] Fungsi kernel dasar: exception, interrupt, event, thread, controller
-- [ ] Fungsi CD-ROM dan memory card
-- [ ] Huruf sendiri untuk game yang memakai font BIOS
-- [ ] Uji dengan test ROM, lalu game satu per satu (catat daftar kompatibilitas)
-- [ ] Coba tukar disc dengan disc cheat, yang bergantung pada bagian dalam BIOS
-
-**Selesai kalau:** game yang diuji bisa dimainkan tanpa BIOS asli.
+**Selesai kalau:** game yang diuji bisa dimainkan tanpa file tambahan.
 
 ## Di luar cakupan untuk sekarang
 
