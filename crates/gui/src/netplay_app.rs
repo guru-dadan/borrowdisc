@@ -117,7 +117,7 @@ impl App {
 
     fn identity(&self) -> Result<Identity, String> {
         let bios = match &self.library.bios {
-            Some(Ok(path)) => std::fs::read(path).map_err(|error| error.to_string())?,
+            Some(Ok(bios)) => bios.image()?,
             Some(Err(message)) => return Err(message.clone()),
             None => return Err("There is no BIOS yet.".to_owned()),
         };
@@ -211,7 +211,7 @@ impl App {
     /// The guest: a console of its own, made into the host's.
     fn receive_game(&mut self, start: &Start) -> Result<(), String> {
         let bios = match &self.library.bios {
-            Some(Ok(path)) => path.clone(),
+            Some(Ok(bios)) => bios.clone(),
             _ => return Err("There is no BIOS.".to_owned()),
         };
         // What the guest's own game saved goes to disk first.

@@ -2,6 +2,14 @@
 
 use super::{Gpu, VRAM_HEIGHT, VRAM_WIDTH};
 
+/// A colour that is about to be written.
+#[derive(Clone, Copy)]
+struct Source {
+    parts: [i32; 3],
+    transparent: bool,
+    mask: u16,
+}
+
 /// Added to 8-bit channels before they are cut to 5 bits.
 const DITHER: [[i32; 4]; 4] = [
     [-4, 0, -3, 1],
@@ -65,6 +73,62 @@ fn edge(a: Vertex, b: Vertex, x: i32, y: i32) -> i64 {
     i64::from(b.x - a.x) * i64::from(y - a.y) - i64::from(b.y - a.y) * i64::from(x - a.x)
 }
 
+/// Calls `pixel` for every point inside a triangle and the drawing area, with
+/// the colour and texture position there. `area` is positive.
+fn scan(
+    [a, b, c]: [Vertex; 3],
+    area: i64,
+    (left, top, right, bottom): (i32, i32, i32, i32),
+    textured: bool,
+    mut pixel: impl FnMut(i32, i32, [i32; 3], i32, i32),
+) {
+    // Pixels exactly on a right or bottom edge are not drawn.
+    let bias = |from: Vertex, to: Vertex| {
+        let top_left = (from.y == to.y && to.x > from.x) || to.y < from.y;
+        i32::from(!top_left)
+    };
+    let biases = [bias(b, c), bias(c, a), bias(a, b)];
+    let min_y = a.y.min(b.y).min(c.y).max(top);
+    let max_y = a.y.max(b.y).max(c.y).min(bottom);
+    let min_x = a.x.min(b.x).min(c.x).max(left);
+    let max_x = a.x.max(b.x).max(c.x).min(right);
+    // Polygons are small enough for all of this to fit in 32 bits, even drawn
+    // finer, and dividing those is much faster.
+    let area = area as i32;
+    let sides = [(b, c), (c, a), (a, b)];
+    let across = sides.map(|(from, to)| from.y - to.y);
+    let down = sides.map(|(from, to)| to.x - from.x);
+    let mut row = sides.map(|(from, to)| edge(from, to, min_x, min_y) as i32);
+    // Colours are often the same all over, and then need no working out.
+    let flat = a.color == b.color && a.color == c.color;
+    for y in min_y..=max_y {
+        let mut w = row;
+        let mut entered = false;
+        for x in min_x..=max_x {
+            if w[0] >= biases[0] && w[1] >= biases[1] && w[2] >= biases[2] {
+                entered = true;
+                let mix = |p: i32, q: i32, r: i32| (p * w[0] + q * w[1] + r * w[2]) / area;
+                let color = if flat {
+                    a.color
+                } else {
+                    [0, 1, 2].map(|n| mix(a.color[n], b.color[n], c.color[n]))
+                };
+                let (u, v) = if textured {
+                    (mix(a.u, b.u, c.u), mix(a.v, b.v, c.v))
+                } else {
+                    (0, 0)
+                };
+                pixel(x, y, color, u, v);
+            } else if entered {
+                // A triangle is convex: nothing more on this row.
+                break;
+            }
+            w = [w[0] + across[0], w[1] + across[1], w[2] + across[2]];
+        }
+        row = [row[0] + down[0], row[1] + down[1], row[2] + down[2]];
+    }
+}
+
 impl Gpu {
     fn vertex(&self, position: u32) -> Vertex {
         Vertex {
@@ -111,9 +175,15 @@ impl Gpu {
         }
     }
 
-    /// Shades and writes one pixel that is already inside the drawing area.
-    fn plot(&mut self, x: i32, y: i32, color: [i32; 3], u: i32, v: i32, style: Style) {
-        let (x, y) = (x as usize % VRAM_WIDTH, y as usize % VRAM_HEIGHT);
+    /// The colour of one pixel of a shape, or `None` for a hole.
+    fn source(
+        &self,
+        (x, y): (usize, usize),
+        color: [i32; 3],
+        u: i32,
+        v: i32,
+        style: Style,
+    ) -> Option<Source> {
         let dither = if style.dither {
             DITHER[y & 3][x & 3]
         } else {
@@ -123,11 +193,11 @@ impl Gpu {
 
         let mut transparent = style.transparent;
         let mut mask = 0;
-        let mut front = if style.textured {
+        let parts = if style.textured {
             let texel = self.texel(u, v, style);
             // All-zero texels are holes.
             if texel == 0 {
-                return;
+                return None;
             }
             // In textures, bit 15 selects which texels are see-through.
             transparent &= texel & 0x8000 != 0;
@@ -142,8 +212,17 @@ impl Gpu {
             color.map(finish)
         };
 
-        if transparent {
-            let under = self.vram_pixel(x, y);
+        Some(Source {
+            parts,
+            transparent,
+            mask,
+        })
+    }
+
+    /// The pixel to write over `under`.
+    fn mix(&self, source: Source, under: u16) -> u16 {
+        let mut front = source.parts;
+        if source.transparent {
             let back = [0, 5, 10].map(|shift| i32::from((under >> shift) & 0x1F));
             let mode = (self.draw_mode >> 5) & 3;
             front = [0, 1, 2].map(|n| {
@@ -158,7 +237,50 @@ impl Gpu {
             });
         }
         let pixel = front[0] | front[1] << 5 | front[2] << 10;
-        self.store(x, y, pixel as u16 | mask);
+        pixel as u16 | source.mask
+    }
+
+    /// Shades and writes one pixel that is already inside the drawing area.
+    fn plot(&mut self, x: i32, y: i32, color: [i32; 3], u: i32, v: i32, style: Style) {
+        let (x, y) = (x as usize % VRAM_WIDTH, y as usize % VRAM_HEIGHT);
+        if let Some(source) = self.source((x, y), color, u, v, style) {
+            let pixel = self.mix(source, self.vram_pixel(x, y));
+            self.store_native(x, y, pixel);
+        }
+    }
+
+    /// The same for one pixel of the larger copy. `x` and `y` are its own.
+    fn plot_larger(&mut self, x: i32, y: i32, color: [i32; 3], u: i32, v: i32, style: Style) {
+        let Some(larger) = &self.larger else {
+            return;
+        };
+        let scale = larger.scale();
+        let (x, y) = (
+            x as usize % (VRAM_WIDTH * scale),
+            y as usize % (VRAM_HEIGHT * scale),
+        );
+        let under = larger.pixel(x, y);
+        // Dithered as the pixel it is a part of.
+        if let Some(source) = self.source((x / scale, y / scale), color, u, v, style) {
+            let pixel = self.mix(source, under);
+            if let Some(larger) = &mut self.larger {
+                larger.put(x, y, pixel, self.mask_bits);
+            }
+        }
+    }
+
+    /// A pixel of a rectangle or line, which are as blocky in the larger copy.
+    fn block(&mut self, x: i32, y: i32, color: [i32; 3], u: i32, v: i32, style: Style) {
+        // Before the pixel itself changes what a texture may hold.
+        if let Some(scale) = self.larger.as_ref().map(|larger| larger.scale() as i32) {
+            for down in 0..scale {
+                for across in 0..scale {
+                    let at = (x * scale + across, y * scale + down);
+                    self.plot_larger(at.0, at.1, color, u, v, style);
+                }
+            }
+        }
+        self.plot(x, y, color, u, v, style);
     }
 
     pub(super) fn polygon(&mut self, words: &[u32]) {
@@ -219,29 +341,37 @@ impl Gpu {
         if max_x - min_x > 1023 || max_y - min_y > 511 {
             return;
         }
-        // Pixels exactly on a right or bottom edge are not drawn.
-        let bias = |from: Vertex, to: Vertex| {
-            let top_left = (from.y == to.y && to.x > from.x) || to.y < from.y;
-            i64::from(!top_left)
-        };
-        let biases = [bias(b, c), bias(c, a), bias(a, b)];
         let (left, top, right, bottom) = self.clip();
-
-        for y in min_y.max(top)..=max_y.min(bottom) {
-            for x in min_x.max(left)..=max_x.min(right) {
-                let w = [edge(b, c, x, y), edge(c, a, x, y), edge(a, b, x, y)];
-                if (0..3).any(|n| w[n] < biases[n]) {
-                    continue;
-                }
-                let mix = |p: i32, q: i32, r: i32| {
-                    ((i64::from(p) * w[0] + i64::from(q) * w[1] + i64::from(r) * w[2]) / area)
-                        as i32
-                };
-                let color = [0, 1, 2].map(|n| mix(a.color[n], b.color[n], c.color[n]));
-                let (u, v) = (mix(a.u, b.u, c.u), mix(a.v, b.v, c.v));
-                self.plot(x, y, color, u, v, style);
-            }
+        if let Some(scale) = self.larger.as_ref().map(|larger| larger.scale() as i32) {
+            let finer = |vertex: Vertex| Vertex {
+                x: vertex.x * scale,
+                y: vertex.y * scale,
+                ..vertex
+            };
+            let clip = (
+                left * scale,
+                top * scale,
+                right * scale + scale - 1,
+                bottom * scale + scale - 1,
+            );
+            let corners = [finer(a), finer(b), finer(c)];
+            scan(
+                corners,
+                area * i64::from(scale * scale),
+                clip,
+                style.textured,
+                |x, y, color, u, v| {
+                    self.plot_larger(x, y, color, u, v, style);
+                },
+            );
         }
+        scan(
+            [a, b, c],
+            area,
+            (left, top, right, bottom),
+            style.textured,
+            |x, y, color, u, v| self.plot(x, y, color, u, v, style),
+        );
     }
 
     pub(super) fn lines(&mut self, words: &[u32]) {
@@ -287,7 +417,7 @@ impl Gpu {
             let (x, y) = (along(a.x, dx), along(a.y, dy));
             if (left..=right).contains(&x) && (top..=bottom).contains(&y) {
                 let color = [0, 1, 2].map(|n| along(a.color[n], b.color[n] - a.color[n]));
-                self.plot(x, y, color, 0, 0, style);
+                self.block(x, y, color, 0, 0, style);
             }
         }
     }
@@ -315,7 +445,7 @@ impl Gpu {
         let (left, top, right, bottom) = self.clip();
         for y in origin.y.max(top)..(origin.y + height).min(bottom + 1) {
             for x in origin.x.max(left)..(origin.x + width).min(right + 1) {
-                self.plot(x, y, color, u0 + x - origin.x, v0 + y - origin.y, style);
+                self.block(x, y, color, u0 + x - origin.x, v0 + y - origin.y, style);
             }
         }
     }
@@ -359,6 +489,33 @@ mod tests {
         assert_eq!(gpu.vram_pixel(2, 2), RED);
         assert_eq!(gpu.vram_pixel(5, 5), RED);
         assert_eq!(gpu.vram_pixel(6, 5), 0);
+    }
+
+    #[test]
+    fn a_larger_copy_has_finer_edges_and_changes_nothing_else() {
+        let triangle = [0x2000_00FF, xy(0, 0), xy(8, 0), xy(0, 8)];
+        let mut plain = gpu();
+        send(&mut plain, &triangle);
+        let mut fine = gpu();
+        fine.set_upscale(2);
+        send(&mut fine, &triangle);
+        assert_eq!(fine.vram(), plain.vram());
+
+        // Along the slope, one pixel is only partly covered.
+        fine.display_mode = 0;
+        fine.display_disabled = false;
+        let picture = fine.upscaled_frame();
+        assert_eq!(picture.width, 512);
+        let red = |x: usize, y: usize| picture.rgba[(y * picture.width + x) * 4] != 0;
+        assert!(red(14, 0) && !red(15, 1) && red(13, 1));
+        // What the CPU uploads is there too, as blocks.
+        send(
+            &mut fine,
+            &[0xA000_0000, xy(20, 20), xy(1, 1), u32::from(RED)],
+        );
+        let picture = fine.upscaled_frame();
+        let red = |x: usize, y: usize| picture.rgba[(y * picture.width + x) * 4] != 0;
+        assert!(red(40, 40) && red(41, 41) && !red(42, 42));
     }
 
     #[test]

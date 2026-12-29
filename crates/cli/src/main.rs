@@ -71,8 +71,8 @@ fn find_bios(options: &Options) -> Result<Option<String>, String> {
     let folder = folder.display();
     match data.bios().map_err(fail)? {
         BiosChoice::Found(path) => Ok(Some(path.to_string_lossy().into_owned())),
-        BiosChoice::Missing if options.exe.is_some() => Ok(None),
-        BiosChoice::Missing => Err(format!("no BIOS found: copy your 512 KB dump to {folder}")),
+        BiosChoice::BuiltIn if options.exe.is_some() => Ok(None),
+        BiosChoice::BuiltIn => Err(format!("no BIOS found: copy your 512 KB dump to {folder}")),
         BiosChoice::Ambiguous(names) => Err(format!(
             "several BIOS files in {folder} ({}): set `bios` in settings.ini",
             names.join(", ")

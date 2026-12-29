@@ -1,0 +1,8 @@
+[build]
+target = "mipsel-sony-psx"
+target-dir = "../../target/bios"
+
+# There is no prebuilt `core` for this target.
+[unstable]
+build-std = ["core"]
+build-std-features = ["compiler-builtins-mem"]

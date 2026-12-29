@@ -33,6 +33,8 @@ pub struct Prefs {
     pub netplay_address: String,
     /// Frames between pressing and the game seeing it, when hosting.
     pub netplay_delay: u8,
+    /// Draw twice as fine as the console does.
+    pub upscale: bool,
 }
 
 impl Default for Prefs {
@@ -52,6 +54,7 @@ impl Default for Prefs {
             rewind: false,
             netplay_address: String::new(),
             netplay_delay: DEFAULT_DELAY,
+            upscale: false,
         }
     }
 }
@@ -85,6 +88,7 @@ impl Prefs {
             viewer: yes("viewer", default.viewer),
             gdb_server: yes("gdb_server", default.gdb_server),
             rewind: yes("rewind", default.rewind),
+            upscale: yes("upscale", default.upscale),
             netplay_address: value("netplay_address").unwrap_or_default(),
             netplay_delay: number("netplay_delay")
                 .filter(|delay| DELAYS.contains(delay))
@@ -92,7 +96,7 @@ impl Prefs {
         }
     }
 
-    fn values(&self) -> [(&'static str, String); 15] {
+    fn values(&self) -> [(&'static str, String); 16] {
         let yes = |on: bool| if on { "yes" } else { "no" }.to_owned();
         [
             ("stretch", yes(self.stretch)),
@@ -110,6 +114,7 @@ impl Prefs {
             ("rewind", yes(self.rewind)),
             ("netplay_address", self.netplay_address.clone()),
             ("netplay_delay", self.netplay_delay.to_string()),
+            ("upscale", yes(self.upscale)),
         ]
     }
 
@@ -146,6 +151,7 @@ mod tests {
             state_slot: 3,
             netplay_address: "192.168.1.5".to_owned(),
             netplay_delay: 4,
+            upscale: true,
             ..Prefs::default()
         };
         let values = prefs.values();

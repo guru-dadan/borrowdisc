@@ -27,6 +27,7 @@ mod update;
 mod view;
 mod viewer;
 
+use std::borrow::Cow;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -86,7 +87,7 @@ enum Page {
 struct Library {
     data: Option<DataDir>,
     /// The BIOS to boot, or why there is none.
-    bios: Option<Result<PathBuf, String>>,
+    bios: Option<Result<Bios, String>>,
     games: Vec<String>,
 }
 
@@ -118,14 +119,36 @@ impl Library {
     }
 }
 
-fn find_bios(data: &DataDir) -> Result<PathBuf, String> {
+/// The BIOS a console is started with.
+#[derive(Clone)]
+enum Bios {
+    /// Our own, written from scratch: see `crates/bios`.
+    BuiltIn,
+    /// A dump the user put in the bios folder.
+    File(PathBuf),
+}
+
+const BUILT_IN: &[u8] = include_bytes!("../../../assets/borrowbios.bin");
+
+impl Bios {
+    fn image(&self) -> Result<Cow<'static, [u8]>, String> {
+        match self {
+            Self::BuiltIn => Ok(Cow::Borrowed(BUILT_IN)),
+            Self::File(path) => std::fs::read(path)
+                .map(Cow::Owned)
+                .map_err(|e| format!("{}: {e}", path.display())),
+        }
+    }
+}
+
+fn find_bios(data: &DataDir) -> Result<Bios, String> {
     let fail = |error| format!("{}: {error}", data.root().display());
     data.create().map_err(fail)?;
     let folder = data.bios_dir();
     let folder = folder.display();
     match data.bios().map_err(fail)? {
-        BiosChoice::Found(path) => Ok(path),
-        BiosChoice::Missing => Err(format!("No BIOS found. Copy your 512 KB dump to {folder}")),
+        BiosChoice::Found(path) => Ok(Bios::File(path)),
+        BiosChoice::BuiltIn => Ok(Bios::BuiltIn),
         BiosChoice::Ambiguous(names) => Err(format!(
             "Several BIOS files in {folder} ({}). Choose one under Settings, System.",
             names.join(", ")
@@ -143,9 +166,9 @@ fn duration_of(samples: &[i16]) -> Duration {
     Duration::from_secs_f64(frames as f64 / f64::from(SAMPLE_RATE))
 }
 
-fn boot(bios: &Path) -> Result<System, String> {
-    let image = std::fs::read(bios).map_err(|e| format!("{}: {e}", bios.display()))?;
-    System::with_bios(&image).map_err(|e| format!("{}: {e:?}", bios.display()))
+fn boot(bios: &Bios) -> Result<System, String> {
+    let image = bios.image()?;
+    System::with_bios(&image).map_err(|e| format!("Cannot use this BIOS: {e:?}"))
 }
 
 /// Shows a folder in the system file manager.
@@ -368,7 +391,7 @@ impl App {
                 self.power_off();
                 self.log(&format!("boot, disc: {}", self.disc_name()));
                 let result = match &self.library.bios {
-                    Some(Ok(path)) => boot(path),
+                    Some(Ok(bios)) => boot(bios),
                     Some(Err(message)) => Err(message.clone()),
                     None => return,
                 };
@@ -534,7 +557,7 @@ impl App {
         let (Some(system), Some(data)) = (&self.system, &self.library.data) else {
             return;
         };
-        let frame = system.bus.gpu.frame();
+        let frame = system.bus.gpu.upscaled_frame();
         let size = [frame.width, frame.height];
         match journal::screenshot(data.root(), size, &frame.rgba) {
             Ok(file) => self.notify(&format!("Saved screenshots/{file}.")),
@@ -638,6 +661,7 @@ impl App {
     /// Runs one frame of the console and returns how long it lasts there.
     fn emulate_frame(&mut self) -> Duration {
         let debugging = self.debugging();
+        self.set_resolution();
         let Some(system) = &mut self.system else {
             return FRAME_TIME;
         };
@@ -752,11 +776,20 @@ impl App {
         }
     }
 
+    /// A console that was just booted or loaded draws as the console does.
+    fn set_resolution(&mut self) {
+        if let Some(system) = &mut self.system {
+            let scale = if self.prefs.upscale { 2 } else { 1 };
+            system.bus.gpu.set_upscale(scale);
+        }
+    }
+
     fn update_texture(&mut self, ctx: &egui::Context) {
+        self.set_resolution();
         let Some(system) = &self.system else {
             return;
         };
-        let frame = system.bus.gpu.frame();
+        let frame = system.bus.gpu.upscaled_frame();
         let image =
             egui::ColorImage::from_rgba_unmultiplied([frame.width, frame.height], &frame.rgba);
         let options = if self.prefs.sharp {
@@ -1483,5 +1516,24 @@ fn main() -> ExitCode {
             eprintln!("cannot open the window: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn built_in_bios_starts_and_waits_for_a_disc() {
+        let mut system = boot(&Bios::BuiltIn).unwrap();
+        let mut said = Vec::new();
+        for _ in 0..120 {
+            system.run_frame();
+            said.extend(system.take_tty());
+            system.bus.spu.take_samples();
+        }
+        let said = String::from_utf8_lossy(&said);
+        assert!(said.contains("BorrowBios "), "{said}");
+        assert!(said.contains("No disc that can be started."), "{said}");
     }
 }

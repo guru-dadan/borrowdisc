@@ -66,7 +66,7 @@ check the law where you live. BorrowDisc comes with no games.
 **Play**, **Games** and **Settings** at the top switch between the pages; the
 game waits while you are away from Play. **Games** lists every disc in the games
 folder, with a search, and **Insert** puts one in the deck. **Video** sets the shape and smoothing of the
-picture and whether to start in full screen, **Audio** the volume, **System**
+picture, its resolution (as on the console or twice as fine) and whether to start in full screen, **Audio** the volume, **System**
 the BIOS, the memory cards and the save state slot, and **Folders and update**
 the data folder and new versions. The choices are kept in `settings.ini`.
 
@@ -150,12 +150,17 @@ are plain 128 KB images, as other emulators use.
 
 ## Games and BIOS
 
-BorrowDisc does not include or share any games or BIOS files.
-Use discs and files you own.
+BorrowDisc does not include or share any games. Use discs and files you own.
 
-On first start BorrowDisc asks where to keep your settings, BIOS and
-saves. The suggestion is `BorrowDisc` in your documents folder. Copy your
-BIOS dump into its `bios` folder.
+On first start BorrowDisc asks where to keep your settings and saves. The
+suggestion is `BorrowDisc` in your documents folder.
+
+You do not need a BIOS file: BorrowDisc brings its own, BorrowBios, written
+from scratch.
+It is new and has been tried with few games. If a game does not work with it,
+copy a BIOS dump from your own console into the `bios` folder; it is then used
+instead. **Settings**, **System** chooses between them. BorrowDisc does not
+include or share any console BIOS.
 
 ## License
 

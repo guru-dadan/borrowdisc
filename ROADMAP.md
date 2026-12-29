@@ -104,7 +104,8 @@ Debugger sederhana (disassembler, step, breakpoint) sebaiknya sudah dibuat sejak
 ## Fase 8: Performa dan lanjutan
 
 - [x] Profiling, lalu recompiler (dynarec) x86-64 hanya jika memang dibutuhkan (profiling awal dengan Crash Warped, kira-kira: CPU 39%, timing video 15%, menggambar 15%, loop luar 12%, timer 9%, sisanya 10%; tiga perampingan kecil tidak mempercepat. PGO: Crash Warped dari 7,0 menjadi 4,5 ms per frame di core cepat dan dari 17,5 menjadi 9,6 ms di core hemat daya, hasil emulasi sama; sudah dipasang di workflow rilis dengan program latihan sendiri, rilis 0.3.0 untuk Windows dan Linux berhasil dibangun dengannya, macOS belum dicoba; recompiler tidak diperlukan sekarang)
-- [ ] Renderer hardware dan upscaling
+- [x] Upscaling 2x di renderer software (bentuk 3D digambar dua kali lebih halus, dipilih di Settings; tekstur dan 2D tetap seperti aslinya)
+- [ ] Renderer hardware
 - [x] Rewind (tahan F7; sampai satu menit, mati secara bawaan, mulai dari awal kalau disc diganti; belum dicoba sambil bermain)
 - [x] Build Linux dan macOS (dirilis lewat GitHub Actions)
 
@@ -120,13 +121,22 @@ Tiap PC menjalankan emulatornya sendiri; yang dikirim hanya input. Tidak perlu m
 - [x] Buka tutup dan ganti disc ikut tersinkron (dikendalikan tuan rumah)
 - [x] Deteksi kalau kedua emulator mulai berbeda (desync)
 
+Nanti, setelah netplay dua pemain lancar di dua PC (bukan syarat selesainya fase ini):
+
+- [ ] Multitap: sampai 8 controller untuk game yang mendukungnya, juga untuk main bareng di satu PC
+- [ ] Netplay lebih dari satu tamu: tuan rumah mengumpulkan input semua pemain lalu membagikannya
+
 **Selesai kalau:** dua PC di LAN bisa memainkan satu game berdua sampai tamat satu stage tanpa desync.
 
 ## Fase 10: BIOS bawaan
 
 BIOS buatan sendiri yang ikut di aplikasi, sehingga pengguna tidak perlu mencari BIOS. BIOS asli tetap bisa dipilih. Ditulis dari nol berdasarkan dokumentasi: kode, logo, dan huruf dari BIOS Sony tidak boleh disalin. Alat kompilasinya diputuskan sebelum mulai.
 
-- [ ] Boot: inisialisasi hardware dan memuat executable dari disc
+Sudah diputuskan: Rust stable biasa, dengan `core` dibangun ulang untuk PS1 (`crates/bios/build.sh`, komponen `rust-src`). Caranya: program uji memanggil fungsi kernel, lalu keluarannya dengan BIOS kita dibandingkan dengan BIOS konsol.
+
+Kemajuan: BIOS sudah boot sampai layar polos dan bisa menjalankan PS-EXE lewat emulator. Fungsi teks, memori, angka, dan acak, serta exception, interrupt, event, critical section, timer, dan setjmp sudah ada, dan keluaran program ujinya sama dengan SCPH-1001 (dibandingkan di emulator kita, belum di konsol). BIOS juga sudah membaca SYSTEM.CNF dan menjalankan program dari disc: Metal Slug X sampai bermain di stage 1 dan Crash Warped sampai cutscene (di runner tanpa jendela, dengan tombol otomatis). Belum ada: thread (OpenTh, ChangeTh), fungsi controller, fungsi file disc, malloc, dan huruf. Memory card sudah ada: buka, baca, tulis, hapus, ganti nama, format, dan daftar file. Isi kartu hasil cardtest.exe sama byte demi byte dengan hasil SCPH-1001 (di emulator kita); yang berbeda, SCPH-1001 tidak terlihat mengirim event setelah baca atau tulis satu sektor mentah, sedangkan BIOS kita mengirimnya sesuai psx-spx. Layar Load Game Crash Warped membaca kartu; menyimpan dari dalam game belum dicoba. Belum ada: pengganti sektor rusak dan undelete. BIOS ini sudah menjadi BIOS bawaan aplikasi (dipakai bila tidak ada file BIOS, atau dipilih di Settings) dan menunggu sampai ada disc. LoadTest, Load, Exec, LoadExec, dan FlushCache sudah ada; keluaran exectest.exe sama dengan SCPH-1001 (di emulator kita). Fungsi controller dan file disc juga sudah ada (iotest.exe). Tambalan controller dari game dan daftar perangkat sudah ditangani; disc yang melompat langsung ke alamat di dalam BIOS Sony (Action Replay, CDX) tetap butuh BIOS konsol. BIOS ini belum ikut di aplikasi.
+
+- [x] Boot: inisialisasi hardware dan memuat executable dari disc
 - [ ] Fungsi kernel dasar: exception, interrupt, event, thread, controller
 - [ ] Fungsi CD-ROM dan memory card
 - [ ] Huruf sendiri untuk game yang memakai font BIOS

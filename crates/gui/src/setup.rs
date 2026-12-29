@@ -40,7 +40,7 @@ impl Setup {
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new(
-                        "Your BIOS, games, memory cards and settings live in this folder.",
+                        "Your games, memory cards, settings and BIOS files live in this folder.",
                     )
                     .size(17.0),
                 );

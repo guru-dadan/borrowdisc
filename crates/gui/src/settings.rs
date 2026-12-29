@@ -1,6 +1,7 @@
 //! The Settings page: the kinds of settings on the left, one of them on the
 //! right.
 
+use borrowdisc_data::BUILT_IN_BIOS;
 use std::net::IpAddr;
 
 use eframe::egui::{self, RichText, Ui, vec2};
@@ -139,6 +140,15 @@ fn video(ui: &mut Ui, prefs: &mut Prefs) -> bool {
         ui.selectable_value(&mut prefs.sharp, false, "Smooth");
         ui.selectable_value(&mut prefs.sharp, true, "Sharp");
     });
+    ui.label("Resolution");
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut prefs.upscale, false, "As on the console");
+        ui.selectable_value(&mut prefs.upscale, true, "Twice as fine (2x)");
+    });
+    ui.label(
+        RichText::new("Smoother edges on 3D shapes. Needs more of the processor.")
+            .color(theme::MUTED),
+    );
     ui.checkbox(&mut prefs.start_full_screen, "Start in full screen");
     *prefs != before
 }
@@ -211,10 +221,18 @@ fn system(ui: &mut Ui, prefs: &mut Prefs, about: &About, changes: &mut Changes) 
     ui.horizontal(|ui| {
         ui.label("BIOS");
         let mut chosen = about.bios.clone();
+        let built_in = "Built-in (BorrowBios)";
+        let shown = match chosen.as_deref() {
+            None => "Automatic",
+            Some(BUILT_IN_BIOS) => built_in,
+            Some(name) => name,
+        };
         egui::ComboBox::from_id_salt("bios")
-            .selected_text(chosen.as_deref().unwrap_or("Automatic"))
+            .selected_text(shown)
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut chosen, None, "Automatic");
+                let own = Some(BUILT_IN_BIOS.to_owned());
+                ui.selectable_value(&mut chosen, own, built_in);
                 for name in &about.bios_files {
                     ui.selectable_value(&mut chosen, Some(name.clone()), name);
                 }
@@ -223,7 +241,14 @@ fn system(ui: &mut Ui, prefs: &mut Prefs, about: &About, changes: &mut Changes) 
             changes.bios = Some(chosen);
         }
     });
-    ui.label(RichText::new("A new BIOS is used from the next start.").color(theme::MUTED));
+    ui.label(
+        RichText::new(
+            "Automatic takes your BIOS file, or the built-in one if you have none. The \
+             built-in one is new: if a game does not run with it, use your own. A new \
+             choice is used from the next start.",
+        )
+        .color(theme::MUTED),
+    );
     ui.separator();
     ui.label("Memory cards");
     for (slot, inside) in prefs.cards.iter_mut().enumerate() {

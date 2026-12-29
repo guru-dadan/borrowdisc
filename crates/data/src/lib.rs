@@ -23,11 +23,14 @@ pub const HOME_VARIABLE: &str = "BORROWDISC_HOME";
 
 const SETTINGS_FILE: &str = "settings.ini";
 const BIOS_SIZE: u64 = 512 * 1024;
+/// The `bios` setting that asks for the BIOS the program brings itself.
+pub const BUILT_IN_BIOS: &str = "built-in";
 
 const DEFAULT_SETTINGS: &str = "\
 # BorrowDisc settings
 
-# BIOS file name inside the bios folder. Leave empty to use the only one there.
+# BIOS file name inside the bios folder, or built-in for the one of BorrowDisc.
+# Leave empty to use the only file there, or the built-in one if there is none.
 bios =
 ";
 
@@ -49,8 +52,8 @@ pub struct DataDir {
 #[derive(Debug, PartialEq, Eq)]
 pub enum BiosChoice {
     Found(PathBuf),
-    /// The bios folder holds no 512 KB file.
-    Missing,
+    /// The one the program brings: asked for, or there is no file to use.
+    BuiltIn,
     /// Several candidates and no `bios` setting to pick one.
     Ambiguous(Vec<String>),
 }
@@ -189,11 +192,14 @@ impl DataDir {
     /// Picks the BIOS image named in the settings, or the only one present.
     pub fn bios(&self) -> io::Result<BiosChoice> {
         if let Some(name) = self.setting("bios")? {
+            if name == BUILT_IN_BIOS {
+                return Ok(BiosChoice::BuiltIn);
+            }
             return Ok(BiosChoice::Found(self.bios_dir().join(name)));
         }
         let names = self.bios_names()?;
         Ok(match names.as_slice() {
-            [] => BiosChoice::Missing,
+            [] => BiosChoice::BuiltIn,
             [name] => BiosChoice::Found(self.bios_dir().join(name)),
             _ => BiosChoice::Ambiguous(names),
         })
@@ -289,7 +295,7 @@ mod tests {
     fn bios_selection() {
         let temp = Temp::new("bios");
         temp.add_bios("notes.txt", 10);
-        assert_eq!(temp.0.bios().unwrap(), BiosChoice::Missing);
+        assert_eq!(temp.0.bios().unwrap(), BiosChoice::BuiltIn);
 
         temp.add_bios("a.bin", BIOS_SIZE);
         let only = temp.0.bios_dir().join("a.bin");
@@ -298,6 +304,10 @@ mod tests {
         temp.add_bios("b.bin", BIOS_SIZE);
         let both = vec!["a.bin".to_owned(), "b.bin".to_owned()];
         assert_eq!(temp.0.bios().unwrap(), BiosChoice::Ambiguous(both));
+
+        // Asked for even when there are files.
+        temp.0.set_setting("bios", BUILT_IN_BIOS).unwrap();
+        assert_eq!(temp.0.bios().unwrap(), BiosChoice::BuiltIn);
 
         fs::write(temp.0.root().join(SETTINGS_FILE), "\u{FEFF}bios = b.bin\n").unwrap();
         let chosen = temp.0.bios_dir().join("b.bin");

@@ -4,8 +4,12 @@
 //!
 //! Commands run instantly. Not emulated: texture cache, rectangle flips,
 //! and command timing.
+//!
+//! For a sharper picture the GPU can also draw into a second, larger copy of
+//! the video memory ([`Gpu::set_upscale`]). Games only ever see the real one.
 
 mod raster;
+mod upscale;
 
 use crate::irq::{self, Irq};
 use crate::timers::VideoEvents;
@@ -101,6 +105,10 @@ pub struct Gpu {
 
     #[serde(skip)]
     pub trace: crate::trace::Log,
+
+    /// Only for the picture, so it is no part of the state of the machine.
+    #[serde(skip)]
+    larger: Option<upscale::Larger>,
 }
 
 impl Default for Gpu {
@@ -130,6 +138,7 @@ impl Default for Gpu {
             dot_clock: 0,
             frames: 0,
             trace: Default::default(),
+            larger: None,
         };
         gpu.reset();
         gpu
@@ -197,8 +206,16 @@ impl Gpu {
         self.vram[(y % VRAM_HEIGHT) * VRAM_WIDTH + x % VRAM_WIDTH]
     }
 
-    /// Writes a pixel, honouring the mask settings.
+    /// Writes a pixel that was not drawn as part of a shape, in both copies.
     fn store(&mut self, x: usize, y: usize, value: u16) {
+        self.store_native(x, y, value);
+        if let Some(larger) = &mut self.larger {
+            larger.store(x, y, value, self.mask_bits);
+        }
+    }
+
+    /// Writes a pixel, honouring the mask settings.
+    fn store_native(&mut self, x: usize, y: usize, value: u16) {
         let index = y * VRAM_WIDTH + x;
         if self.mask_bits & 2 != 0 && self.vram[index] & 0x8000 != 0 {
             return;
@@ -291,6 +308,9 @@ impl Gpu {
             for column in 0..width {
                 let index = ((y + row) % VRAM_HEIGHT) * VRAM_WIDTH + (x + column) % VRAM_WIDTH;
                 self.vram[index] = pixel as u16;
+                if let Some(larger) = &mut self.larger {
+                    larger.fill(index % VRAM_WIDTH, index / VRAM_WIDTH, pixel as u16);
+                }
             }
         }
     }
@@ -300,7 +320,11 @@ impl Gpu {
         let mut to = Transfer::new(destination, size);
         while let (Some((sx, sy)), Some((dx, dy))) = (from.next(), to.next()) {
             let value = self.vram_pixel(sx, sy);
-            self.store(dx, dy, value);
+            self.store_native(dx, dy, value);
+            // What was drawn finer stays finer.
+            if let Some(larger) = &mut self.larger {
+                larger.copy((sx, sy), (dx, dy), self.mask_bits);
+            }
         }
     }
 
@@ -444,6 +468,22 @@ impl Gpu {
 
     /// The picture currently sent to the television.
     pub fn frame(&self) -> Frame {
+        self.scan_out(1, |x, y| self.vram_pixel(x, y))
+    }
+
+    /// The same picture from the larger copy, if there is one. A picture with
+    /// 24 bits for each pixel is never drawn, so it has no larger copy.
+    pub fn upscaled_frame(&self) -> Frame {
+        match &self.larger {
+            Some(larger) if self.display_mode & 0x10 == 0 => {
+                self.scan_out(larger.scale(), |x, y| larger.pixel(x, y))
+            }
+            _ => self.frame(),
+        }
+    }
+
+    /// `pixel` reads the video memory that is `scale` times the real size.
+    fn scan_out(&self, scale: usize, pixel_at: impl Fn(usize, usize) -> u16) -> Frame {
         let width = if self.display_mode & 0x40 != 0 {
             368
         } else {
@@ -455,9 +495,10 @@ impl Gpu {
         if self.interlaced_480() {
             height *= 2;
         }
+        let (width, height) = (width * scale, height * scale);
         let mut rgba = Vec::with_capacity(width * height * 4);
-        let left = (self.display_start & 0x3FF) as usize;
-        let top = ((self.display_start >> 10) & 0x1FF) as usize;
+        let left = (self.display_start & 0x3FF) as usize * scale;
+        let top = ((self.display_start >> 10) & 0x1FF) as usize * scale;
         let deep = self.display_mode & 0x10 != 0;
         for y in 0..height {
             for x in 0..width {
@@ -471,7 +512,7 @@ impl Gpu {
                     };
                     [byte(3 * x), byte(3 * x + 1), byte(3 * x + 2)]
                 } else {
-                    let pixel = self.vram_pixel(left + x, top + y);
+                    let pixel = pixel_at(left + x, top + y);
                     let expand = |shift: u16| {
                         let value = ((pixel >> shift) & 0x1F) as u8;
                         value << 3 | value >> 2

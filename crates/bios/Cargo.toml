@@ -1,0 +1,16 @@
+# The replacement BIOS. It runs on the PS1 itself, so it is a workspace of its
+# own with another target; build it with build.sh.
+[package]
+name = "borrowbios"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace]
+
+[profile.release]
+panic = "abort"
+lto = true
+opt-level = "s"
+codegen-units = 1

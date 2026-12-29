@@ -15,6 +15,7 @@ Status: GTE, controller DualShock (keyboard dan gamepad, belum dicoba dengan sti
 | `crates/core` | Emulasi: CPU, bus, DMA, GPU, GTE, SPU, CD-ROM, MDEC, SIO, timer |
 | `crates/cli` | Runner headless untuk test dan debugging |
 | `crates/data` | Folder data pengguna: pengaturan, BIOS, save |
+| `crates/bios` | BIOS pengganti, ditulis dari nol; berjalan di PS1, di luar workspace |
 | `crates/gui` | Jendela, audio, input, UI (usulan: egui + wgpu) |
 | `tests/` | Test integrasi dengan test ROM |
 
@@ -36,6 +37,8 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo run --release
 ```
+
+BIOS pengganti (BorrowBios; versinya di `crates/bios/Cargo.toml`, naikkan bila perilakunya berubah dan sudah dirilis): `bash crates/bios/build.sh` (hasil di `target/bios/`). Aplikasi membawa `assets/borrowbios.bin` sebagai BIOS bawaan; `build.sh` memperbaruinya, jadi commit file itu bersama perubahan `crates/bios`. Jalankan `kerneltest.exe` dengan `--exe` memakai BIOS kita dan BIOS konsol; keluarannya harus sama. Untuk memory card, jalankan cardtest.exe dengan kartu di slot pertama pada kedua BIOS, lalu bandingkan keluaran dan isi kartunya. Untuk memuat program lain, jalankan exectest.exe dengan exectest.iso di drive pada kedua BIOS. Untuk controller dan file disc, jalankan iotest.exe dengan disc yang sama dan controller di kedua port. Tulis BIOS hanya dari dokumentasi dan perilaku yang teramati, jangan dari disassembly BIOS lain.
 
 `cargo run` menjalankan GUI. CLI: `cargo run --release -p borrowdisc-cli`.
 
