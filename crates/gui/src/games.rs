@@ -5,7 +5,7 @@ use std::path::Path;
 use eframe::egui::{self, RichText, Ui};
 
 use crate::deck::Disc;
-use crate::theme;
+use crate::{theme, view};
 
 #[derive(Default)]
 pub struct Games {
@@ -20,6 +20,7 @@ impl Games {
         discs: &[Disc],
         folder: Option<&Path>,
         in_deck: Option<&Disc>,
+        cover: &mut dyn FnMut(&Disc) -> Option<egui::TextureHandle>,
     ) -> Option<Disc> {
         let mut picked = None;
         egui::Frame::NONE
@@ -47,10 +48,10 @@ impl Games {
                 let wanted = self.search.to_lowercase();
                 egui::Grid::new("games")
                     .striped(true)
-                    .num_columns(4)
+                    .num_columns(5)
                     .spacing([28.0, 12.0])
                     .show(ui, |ui| {
-                        for title in ["Name", "Format", "Kind", ""] {
+                        for title in ["", "Name", "Format", "Kind", ""] {
                             ui.label(RichText::new(title).color(theme::MUTED));
                         }
                         ui.end_row();
@@ -59,6 +60,11 @@ impl Games {
                                 continue;
                             }
                             let file = disc.file.as_deref().unwrap_or_default();
+                            let size = egui::vec2(48.0, 48.0);
+                            let (place, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                            if let Some(picture) = cover(disc) {
+                                view::box_art(ui.painter(), place, &picture);
+                            }
                             let name = ui.label(RichText::new(&disc.name).strong());
                             if let Some(folder) = folder {
                                 name.on_hover_text(folder.join(file).display().to_string());

@@ -7,6 +7,7 @@ mod audio;
 mod bindings;
 mod cheats;
 mod controls;
+mod covers;
 mod debugger;
 mod deck;
 mod games;
@@ -61,6 +62,7 @@ enum Action {
     OpenFolder,
     Rescan,
     CheckUpdate,
+    DownloadCovers,
     Update(String),
     ToggleAnalog(usize),
     SaveState,
@@ -69,6 +71,7 @@ enum Action {
     Screenshot,
     ToggleFullscreen,
     ToggleTheater,
+    ToggleMemoryCards,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -172,6 +175,7 @@ struct App {
     /// The game waits while another page than Play is shown.
     shown: Page,
     games: games::Games,
+    covers: covers::Covers,
     /// The last error written to the log.
     logged_error: Option<String>,
     settings: settings::Settings,
@@ -221,6 +225,7 @@ impl App {
             input: input::Input::new(),
             shown: Page::Play,
             games: games::Games::default(),
+            covers: covers::Covers::default(),
             logged_error: None,
             settings: settings::Settings::default(),
             prefs: prefs::Prefs::default(),
@@ -338,6 +343,24 @@ impl App {
         if !matches!(effect, Effect::None) {
             self.rewinder.clear();
         }
+        // While both play, the lid moves on both at once, a little later.
+        if self.netplay_hosting() {
+            match effect {
+                Effect::OpenLid => {
+                    self.log("lid opened");
+                    if let Some(session) = &mut self.netplay.session {
+                        session.open_lid();
+                    }
+                }
+                // Never a restart: that would leave the guest behind.
+                Effect::CloseLid | Effect::Boot => {
+                    self.log(&format!("lid closed, disc: {}", self.disc_name()));
+                    self.netplay_close_lid();
+                }
+                Effect::None | Effect::PowerOff => {}
+            }
+            return;
+        }
         match effect {
             Effect::None => {}
             Effect::PowerOff => self.power_off(),
@@ -398,7 +421,7 @@ impl App {
 
     fn apply(&mut self, action: Action) {
         if self.netplay_forbids(&action) {
-            self.notify("Not during netplay. Leave under Settings, Netplay.");
+            self.notify("Not now: netplay is on. The lid is the host's while playing.");
             return;
         }
         match action {
@@ -443,9 +466,15 @@ impl App {
             // The window reports back what it is, so nothing is kept here.
             Action::ToggleFullscreen => self.toggle_fullscreen = true,
             Action::ToggleTheater => self.theater = !self.theater,
+            Action::ToggleMemoryCards => {
+                self.prefs.memory_manager = !self.prefs.memory_manager;
+                self.save_prefs();
+            }
             Action::CheckUpdate => self.updater = update::Updater::check(true),
             Action::Update(version) => self.updater.download(version),
+            Action::DownloadCovers => self.download_covers(),
             Action::Rescan => {
+                self.covers.forget();
                 self.save_cards(Duration::ZERO);
                 self.error = None;
                 self.library = Library::scan();
@@ -521,6 +550,15 @@ impl App {
         }
     }
 
+    fn download_covers(&mut self) {
+        let Some(data) = &self.library.data else {
+            return;
+        };
+        let games = self.library.games.iter();
+        let names = games.map(|file| self.library.disc(file).name).collect();
+        self.covers.download(data.covers_dir(), names);
+    }
+
     fn games_page(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let discs: Vec<Disc> = self
             .library
@@ -530,7 +568,14 @@ impl App {
             .collect();
         let folder = self.library.data.as_ref().map(DataDir::games_dir);
         let in_deck = self.deck.disc.as_ref();
-        if let Some(disc) = self.games.show(ui, &discs, folder.as_deref(), in_deck) {
+        let art = self.library.data.as_ref().map(DataDir::covers_dir);
+        let ctx = ui.ctx().clone();
+        let covers = &mut self.covers;
+        let mut cover = |disc: &Disc| covers.get(&ctx, art.as_deref()?, &disc.name);
+        let picked = self
+            .games
+            .show(ui, &discs, folder.as_deref(), in_deck, &mut cover);
+        if let Some(disc) = picked {
             actions.push(Action::Insert(disc));
             actions.push(Action::Show(Page::Play));
         }
@@ -737,6 +782,8 @@ impl App {
             netplay: self.netplay.session.as_ref().map(netplay::Session::status),
             netplay_ended: self.netplay.ended.clone(),
             address: self.netplay.address,
+            covers: self.covers.status.clone(),
+            covers_busy: self.covers.busy(),
         }
     }
 
@@ -768,6 +815,7 @@ impl App {
             (changes.open_folder, Action::OpenFolder),
             (changes.rescan, Action::Rescan),
             (changes.check_update, Action::CheckUpdate),
+            (changes.covers, Action::DownloadCovers),
         ] {
             if asked {
                 actions.push(action);
@@ -870,6 +918,14 @@ impl App {
                 if ui.add(button).clicked() {
                     actions.push(Action::Show(page));
                 }
+            }
+            // Not a page: it opens a window of its own.
+            ui.add_space(20.0);
+            let button = egui::Button::new(egui::RichText::new("Memory cards").size(17.0))
+                .selected(self.prefs.memory_manager)
+                .min_size(egui::vec2(150.0, 38.0));
+            if ui.add(button).clicked() {
+                actions.push(Action::ToggleMemoryCards);
             }
         });
     }
@@ -1165,7 +1221,14 @@ impl App {
                 .map(|file| self.library.disc(file))
                 .collect()
         };
-        if let Some(disc) = view::shelf(ui, &discs, self.deck.disc.as_ref(), hint, shelf) {
+        // The sample discs have drawings of their own.
+        let art = self.library.data.as_ref().map(DataDir::covers_dir);
+        let art = art.filter(|_| !samples);
+        let ctx = ui.ctx().clone();
+        let covers = &mut self.covers;
+        let mut cover = |disc: &Disc| covers.get(&ctx, art.as_deref()?, &disc.name);
+        let in_deck = self.deck.disc.as_ref();
+        if let Some(disc) = view::shelf(ui, &discs, in_deck, hint, shelf, &mut cover) {
             actions.push(Action::Insert(disc));
         }
     }
@@ -1188,6 +1251,9 @@ impl eframe::App for App {
         }
         self.serve_gdb(ctx);
         self.netplay_poll(ctx);
+        if self.covers.poll() {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
         // With its window closed, nobody could let a stopped console go on.
         if !self.debugging() {
             self.debugger.resume();

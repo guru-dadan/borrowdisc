@@ -117,7 +117,7 @@ Tiap PC menjalankan emulatornya sendiri; yang dikirim hanya input. Tidak perlu m
 - [x] Jalankan serempak: input pemain 1 dan 2 dengan jeda input yang bisa diatur
 - [x] Samakan memory card dari tuan rumah, tanpa menimpa kartu milik tamu
 - [x] Tamu yang tidak punya disc menerimanya dari tuan rumah, hanya disimpan di memori
-- [ ] Buka tutup dan ganti disc ikut tersinkron (sementara dikunci selama netplay)
+- [x] Buka tutup dan ganti disc ikut tersinkron (dikendalikan tuan rumah)
 - [x] Deteksi kalau kedua emulator mulai berbeda (desync)
 
 **Selesai kalau:** dua PC di LAN bisa memainkan satu game berdua sampai tamat satu stage tanpa desync.

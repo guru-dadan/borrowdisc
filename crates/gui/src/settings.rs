@@ -44,6 +44,8 @@ pub struct About {
     pub netplay_ended: Option<String>,
     /// The address of this computer, while there is a session.
     pub address: Option<IpAddr>,
+    pub covers: Option<String>,
+    pub covers_busy: bool,
 }
 
 /// What the user did that the window has to act on.
@@ -56,6 +58,7 @@ pub struct Changes {
     pub rescan: bool,
     pub check_update: bool,
     pub netplay: Option<Request>,
+    pub covers: bool,
 }
 
 #[derive(Default)]
@@ -160,7 +163,7 @@ fn netplay_page(ui: &mut Ui, prefs: &mut Prefs, about: &About, changes: &mut Cha
              player uses their own Controller 1. The guest is player 2 and plays \
              with the host's memory cards. A guest without the host's disc gets it \
              for as long as they play; it is kept in memory and never saved. Share \
-             only games you may.",
+             only games you may. The host opens and closes the lid for both.",
         )
         .color(theme::MUTED),
     );
@@ -226,7 +229,6 @@ fn system(ui: &mut Ui, prefs: &mut Prefs, about: &About, changes: &mut Changes) 
     for (slot, inside) in prefs.cards.iter_mut().enumerate() {
         ui.checkbox(inside, format!("Card in slot {}", slot + 1));
     }
-    ui.checkbox(&mut prefs.memory_manager, "Memory card manager window");
     ui.separator();
     ui.label("Save state slot, for Save (F5) and Load (F8)");
     ui.horizontal(|ui| {
@@ -273,6 +275,21 @@ fn folders(ui: &mut Ui, about: &About, changes: &mut Changes) {
         changes.open_folder = ui.button("Open data folder").clicked();
         changes.rescan = ui.button("Rescan games").clicked();
     });
+    ui.separator();
+    ui.label("Covers");
+    let button = egui::Button::new("Download covers");
+    changes.covers = ui.add_enabled(!about.covers_busy, button).clicked();
+    if let Some(status) = &about.covers {
+        ui.label(status);
+    }
+    ui.label(
+        RichText::new(
+            "Box art for your games, from the libretro collection on the internet; \
+             the names of your games are used to find it. It goes to the covers \
+             folder, where you can also put your own PNG files, named as the game.",
+        )
+        .color(theme::MUTED),
+    );
     ui.separator();
     ui.label(format!("BorrowDisc {}", update::CURRENT));
     let button = egui::Button::new("Check for updates");

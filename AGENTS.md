@@ -75,7 +75,7 @@ Semua milik pengguna ada di satu folder data, bukan di repo atau folder program.
 ```
 BorrowDisc/
   settings.ini
-  bios/  games/  memcards/  savestates/  screenshots/  logs/
+  bios/  games/  covers/  memcards/  savestates/  screenshots/  logs/
 ```
 
 File yang sudah ada tidak boleh ditimpa saat folder disiapkan. Path diurus `crates/data`, sedangkan `core` tidak mengenal folder ini.

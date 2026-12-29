@@ -478,6 +478,7 @@ pub fn shelf(
     in_deck: Option<&Disc>,
     hint: &str,
     height: f32,
+    cover: &mut dyn FnMut(&Disc) -> Option<egui::TextureHandle>,
 ) -> Option<Disc> {
     let size = vec2(ui.available_width(), height);
     let (area, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -502,9 +503,11 @@ pub fn shelf(
                 // Room for the outline of the first cover.
                 ui.add_space(0.0);
                 for disc in discs {
+                    let picture = cover(disc);
                     if shelf_item(
                         ui,
                         disc,
+                        picture.as_ref(),
                         in_deck.is_some_and(|d| same_game(d, disc)),
                         height - 120.0,
                     ) {
@@ -521,12 +524,33 @@ fn same_game(a: &Disc, b: &Disc) -> bool {
     a.name == b.name && a.set == b.set
 }
 
-fn shelf_item(ui: &mut Ui, disc: &Disc, selected: bool, art_height: f32) -> bool {
+/// A picture of a box, as large as fits in `rect` without changing its shape.
+pub fn box_art(painter: &egui::Painter, rect: Rect, picture: &egui::TextureHandle) {
+    let size = picture.resolution_vec2();
+    let scale = (rect.width() / size.x).min(rect.height() / size.y);
+    let place = Rect::from_center_size(rect.center(), size * scale);
+    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    painter.image(picture.id(), place, whole, egui::Color32::WHITE);
+}
+
+fn shelf_item(
+    ui: &mut Ui,
+    disc: &Disc,
+    picture: Option<&egui::TextureHandle>,
+    selected: bool,
+    art_height: f32,
+) -> bool {
     let art = vec2(art_height * 190.0 / 130.0, art_height);
     let (rect, response) = ui.allocate_exact_size(art + vec2(0.0, 52.0), Sense::click());
     let lift = ui.ctx().animate_bool(response.id, response.hovered());
     let cover = Rect::from_min_size(rect.min + vec2(0.0, 6.0 - 4.0 * lift), art);
-    cover_art(ui.painter(), cover, cover_index(disc));
+    match picture {
+        Some(picture) => {
+            ui.painter().rect_filled(cover, round(12), SCREEN);
+            box_art(ui.painter(), cover.shrink(4.0), picture);
+        }
+        None => cover_art(ui.painter(), cover, cover_index(disc)),
+    }
     if selected || response.has_focus() {
         let stroke = Stroke::new(3.0, INK);
         ui.painter()

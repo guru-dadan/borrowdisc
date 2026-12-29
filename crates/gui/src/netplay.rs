@@ -8,10 +8,15 @@
 //!
 //! A guest with another disc in the tray, or none, is sent the host's. It is
 //! kept in memory only and is gone with the session.
+//!
+//! The lid is the host's. Opening and closing it go with an input, so that both
+//! consoles do it before the same frame. A disc the guest lacks is sent first,
+//! while both games wait.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::Duration;
@@ -27,7 +32,7 @@ pub const DELAYS: std::ops::RangeInclusive<u8> = 1..=10;
 pub const DEFAULT_DELAY: u8 = 2;
 
 const MAGIC: &[u8] = b"BDNP";
-const PROTOCOL: u8 = 2;
+const PROTOCOL: u8 = 3;
 /// A console and two cards are under 4 MB.
 const LARGEST: usize = 16 << 20;
 /// Sectors in one message of a disc.
@@ -45,6 +50,22 @@ const INPUT: u8 = 5;
 const CHECK: u8 = 6;
 const DISC: u8 = 7;
 const SECTORS: u8 = 8;
+const LID: u8 = 9;
+
+/// What the host does to the lid, and so to both consoles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lid {
+    Open,
+    /// Close it on the disc with this identity; zero is an empty tray.
+    Close(u64),
+}
+
+/// The next frame: the controllers in port order, and what to do to the lid
+/// before running it.
+pub struct Turn {
+    pub inputs: [State; 2],
+    pub lid: Option<Lid>,
+}
 
 /// What both sides must have the same.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +92,8 @@ pub enum Event {
     Begin(Start),
     /// Both consoles are loaded.
     Running,
+    /// The guest is being sent another disc, and the games wait for it.
+    Receiving,
     /// The session is over, for this reason.
     Ended(String),
 }
@@ -120,7 +143,7 @@ fn resolve(address: &str) -> io::Result<SocketAddr> {
 }
 
 /// A disc held in memory.
-struct MemoryDisc(Vec<u8>);
+struct MemoryDisc(Arc<Vec<u8>>);
 
 impl SectorSource for MemoryDisc {
     fn read(&mut self, lba: u32, sector: &mut [u8; SECTOR_SIZE]) -> bool {
@@ -168,6 +191,38 @@ impl Arriving {
     fn size(&self) -> usize {
         self.length as usize * SECTOR_SIZE
     }
+}
+
+/// A disc that has come in.
+struct Held {
+    tracks: Vec<Track>,
+    length: u32,
+    sectors: Arc<Vec<u8>>,
+}
+
+impl Held {
+    fn disc(&self) -> Option<Disc> {
+        let source = Box::new(MemoryDisc(self.sectors.clone()));
+        Disc::new(self.tracks.clone(), self.length, source)
+    }
+}
+
+/// Reads and writes a disc on a thread of its own.
+fn spawn_sending(
+    stream: io::Result<TcpStream>,
+    open: impl FnOnce() -> Result<Disc, String> + Send + 'static,
+) -> Receiver<Result<(), String>> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let result = stream
+            .map_err(|error| error.to_string())
+            .and_then(|mut stream| {
+                let mut disc = open()?;
+                write_disc(&mut stream, &mut disc).map_err(|error| error.to_string())
+            });
+        let _ = sender.send(result);
+    });
+    receiver
 }
 
 fn disc_message(disc: &Disc) -> Vec<u8> {
@@ -367,9 +422,17 @@ pub struct Session {
     failed: Option<String>,
     /// The disc in the other side's tray.
     their_disc: u64,
-    /// The guest: the host's disc, while and after it comes in.
+    /// The guest: a disc on its way in, and those that have come.
     arriving: Option<Arriving>,
-    received: Option<Disc>,
+    received: HashMap<u64, Held>,
+    /// The host: the discs the guest has.
+    shared: HashSet<u64>,
+    /// The host: a disc being sent while the game waits.
+    sending: Option<Receiver<Result<(), String>>>,
+    /// The host: what to do to the lid, one with each input from now on.
+    wanted_lid: VecDeque<Lid>,
+    /// What to do to the lid, and before which frame.
+    lids: VecDeque<(u32, Lid)>,
 }
 
 impl Session {
@@ -389,7 +452,11 @@ impl Session {
             failed: None,
             their_disc: 0,
             arriving: None,
-            received: None,
+            received: HashMap::new(),
+            shared: HashSet::from([0]),
+            sending: None,
+            wanted_lid: VecDeque::new(),
+            lids: VecDeque::new(),
         }
     }
 
@@ -428,8 +495,43 @@ impl Session {
 
     /// The guest, with another disc than the host: what to play instead of its
     /// own. `Some(None)` is an empty tray.
-    pub fn host_disc(&mut self) -> Option<Option<Disc>> {
-        (!self.host && self.their_disc != self.identity.disc).then(|| self.received.take())
+    pub fn host_disc(&self) -> Option<Option<Disc>> {
+        (!self.host && self.their_disc != self.identity.disc).then(|| self.disc(self.their_disc))
+    }
+
+    /// The guest: a disc the host has sent.
+    pub fn disc(&self, disc: u64) -> Option<Disc> {
+        self.received.get(&disc).and_then(Held::disc)
+    }
+
+    /// The identity of the disc this computer had in the tray at the start.
+    pub fn own_disc(&self) -> u64 {
+        self.identity.disc
+    }
+
+    /// Whether the host is busy sending a disc.
+    pub fn sending(&self) -> bool {
+        self.sending.is_some()
+    }
+
+    /// The host: opens the lid of both consoles.
+    pub fn open_lid(&mut self) {
+        self.wanted_lid.push_back(Lid::Open);
+    }
+
+    /// The host: closes the lid of both consoles on the disc with this
+    /// identity, sending it first if the guest does not have it.
+    pub fn close_lid(
+        &mut self,
+        disc: u64,
+        open: impl FnOnce() -> Result<Disc, String> + Send + 'static,
+    ) {
+        if self.shared.insert(disc)
+            && let Some(stream) = self.peer.as_ref().map(|peer| peer.stream.try_clone())
+        {
+            self.sending = Some(spawn_sending(stream, open));
+        }
+        self.wanted_lid.push_back(Lid::Close(disc));
     }
 
     /// The host: sends the disc that `open` gives, without holding up the game.
@@ -437,23 +539,16 @@ impl Session {
         let Some(stream) = self.peer.as_ref().map(|peer| peer.stream.try_clone()) else {
             return;
         };
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let result = stream
-                .map_err(|error| error.to_string())
-                .and_then(|mut stream| {
-                    let mut disc = open()?;
-                    write_disc(&mut stream, &mut disc).map_err(|error| error.to_string())
-                });
-            let _ = sender.send(result);
-        });
-        self.phase = Phase::Sending(receiver);
+        self.phase = Phase::Sending(spawn_sending(stream, open));
     }
 
     pub fn status(&self) -> String {
         if let Some(disc) = &self.arriving {
             let percent = disc.sectors.len() * 100 / disc.size();
             return format!("Receiving the disc: {percent}%.");
+        }
+        if self.sending.is_some() {
+            return "Sending the disc: the game waits.".to_owned();
         }
         let status = match self.phase {
             Phase::Sending(_) => "Sending the disc to the other player.",
@@ -514,6 +609,15 @@ impl Session {
                 Err(_) => {}
             }
         }
+        if let Some(sent) = &self.sending {
+            match sent.try_recv() {
+                Ok(Ok(())) => self.sending = None,
+                Ok(Err(error)) => {
+                    return Some(Event::Ended(format!("Cannot send the disc: {error}")));
+                }
+                Err(_) => {}
+            }
+        }
         loop {
             if let Some(reason) = self.failed.take() {
                 return Some(Event::Ended(reason));
@@ -543,18 +647,20 @@ impl Session {
                 // It was checked: a greeting holds the disc after the BIOS.
                 let mut bytes = Bytes(&payload[MAGIC.len() + 9..]);
                 self.their_disc = bytes.u64().unwrap_or(0);
+                self.shared.extend([self.identity.disc, self.their_disc]);
                 let wanted = self.identity.disc != 0 && self.their_disc != self.identity.disc;
                 self.host
                     .then_some(if wanted { Event::Wanted } else { Event::Joined })
             }
-            (DISC, Phase::Preparing) if !self.host && self.arriving.is_none() => {
+            (DISC, Phase::Preparing | Phase::Running) if !self.host && self.arriving.is_none() => {
+                let during_play = matches!(self.phase, Phase::Running);
                 self.arriving = Arriving::new(payload);
                 match self.arriving {
-                    Some(_) => None,
+                    Some(_) => during_play.then_some(Event::Receiving),
                     None => Some(Event::Ended("There is no room for the disc.".to_owned())),
                 }
             }
-            (SECTORS, Phase::Preparing) if !self.host => {
+            (SECTORS, Phase::Preparing | Phase::Running) if !self.host => {
                 let Some(disc) = &mut self.arriving else {
                     return nonsense();
                 };
@@ -565,11 +671,13 @@ impl Session {
                 if disc.sectors.len() == disc.size()
                     && let Some(done) = self.arriving.take()
                 {
-                    let source = Box::new(MemoryDisc(done.sectors));
-                    self.received = Disc::new(done.tracks, done.length, source);
-                    if disc_identity(self.received.as_mut()) != self.their_disc {
-                        return nonsense();
-                    }
+                    let held = Held {
+                        tracks: done.tracks,
+                        length: done.length,
+                        sectors: Arc::new(done.sectors),
+                    };
+                    let identity = disc_identity(held.disc().as_mut());
+                    self.received.insert(identity, held);
                 }
                 None
             }
@@ -578,7 +686,7 @@ impl Session {
                 if !self.host
                     && (self.their_disc == self.identity.disc
                         || self.their_disc == 0
-                        || self.received.is_some()) =>
+                        || self.received.contains_key(&self.their_disc)) =>
             {
                 match read_start(payload) {
                     Some(start) => {
@@ -591,6 +699,29 @@ impl Session {
             (READY, Phase::Loading) => {
                 self.phase = Phase::Running;
                 Some(Event::Running)
+            }
+            (LID, Phase::Running) if !self.host => {
+                let mut bytes = Bytes(payload);
+                let (Some(frame), Some(tag), Some(disc)) = (bytes.u32(), bytes.u8(), bytes.u64())
+                else {
+                    return nonsense();
+                };
+                let lid = match tag {
+                    0 => Lid::Open,
+                    _ => Lid::Close(disc),
+                };
+                // Its disc has to have come before it.
+                let known = match lid {
+                    Lid::Close(disc) => {
+                        disc == 0 || disc == self.identity.disc || self.received.contains_key(&disc)
+                    }
+                    Lid::Open => true,
+                };
+                if !known || frame < self.frame || self.lids.len() > 100 {
+                    return nonsense();
+                }
+                self.lids.push_back((frame, lid));
+                None
             }
             (INPUT, _) => {
                 let mut bytes = Bytes(payload);
@@ -646,10 +777,11 @@ impl Session {
         self.phase = Phase::Running;
     }
 
-    /// The controllers for the next frame, in port order, or `None` while the
-    /// other player's have not arrived. `local` is what is held now.
-    pub fn inputs(&mut self, local: State) -> Option<[State; 2]> {
-        if !self.running() {
+    /// The next frame, or `None` while the other player's input has not
+    /// arrived or a disc is being sent. `local` is what is held now.
+    pub fn turn(&mut self, local: State) -> Option<Turn> {
+        // Nothing else may be written while the disc is.
+        if !self.running() || self.sending.is_some() {
             return None;
         }
         self.analog |= local.analog;
@@ -658,7 +790,20 @@ impl Session {
                 analog: std::mem::take(&mut self.analog),
                 ..local
             };
-            let mut payload = (self.frame + self.mine.len() as u32).to_le_bytes().to_vec();
+            let frame = self.frame + self.mine.len() as u32;
+            // Before the input, so that the guest knows of it in time.
+            if let Some(lid) = self.wanted_lid.pop_front() {
+                let (tag, disc) = match lid {
+                    Lid::Open => (0, 0),
+                    Lid::Close(disc) => (1, disc),
+                };
+                let mut payload = frame.to_le_bytes().to_vec();
+                payload.push(tag);
+                payload.extend(disc.to_le_bytes());
+                self.send(LID, &payload);
+                self.lids.push_back((frame, lid));
+            }
+            let mut payload = frame.to_le_bytes().to_vec();
             payload.extend(input.buttons.to_le_bytes());
             payload.extend(input.sticks);
             payload.push(u8::from(input.analog));
@@ -670,11 +815,19 @@ impl Session {
         }
         let mine = self.mine.pop_front()?;
         let theirs = self.theirs.pop_front()?;
+        let lid = self.lids.front().filter(|(frame, _)| *frame == self.frame);
+        let lid = lid.map(|&(_, lid)| lid);
+        if lid.is_some() {
+            self.lids.pop_front();
+        }
         self.frame += 1;
-        Some(if self.host {
-            [mine, theirs]
-        } else {
-            [theirs, mine]
+        Some(Turn {
+            inputs: if self.host {
+                [mine, theirs]
+            } else {
+                [theirs, mine]
+            },
+            lid,
         })
     }
 
@@ -793,7 +946,7 @@ mod tests {
             buttons,
             ..State::default()
         };
-        let inputs = session.inputs(local)?;
+        let Turn { inputs, .. } = session.turn(local)?;
         apply(system, &inputs);
         system.run_frame();
         assert!(session.ran(system).is_none());
@@ -851,13 +1004,13 @@ mod tests {
 
     /// A disc whose sectors can be told apart.
     fn disc() -> Disc {
-        let sectors = (0..300 * SECTOR_SIZE).map(|at| (at % 251) as u8).collect();
+        let sectors: Vec<u8> = (0..300 * SECTOR_SIZE).map(|at| (at % 251) as u8).collect();
         let tracks = vec![Track {
             number: 1,
             audio: false,
             start: 0,
         }];
-        Disc::new(tracks, 300, Box::new(MemoryDisc(sectors))).unwrap()
+        Disc::new(tracks, 300, Box::new(MemoryDisc(Arc::new(sectors)))).unwrap()
     }
 
     #[test]
@@ -898,6 +1051,56 @@ mod tests {
         let (mut sent, mut got) = ([0; SECTOR_SIZE], [0; SECTOR_SIZE]);
         assert!(disc().read(299, &mut sent) && received.read(299, &mut got));
         assert!(sent == got);
+    }
+
+    /// Runs one side until it has had so many frames, noting what was done to
+    /// the lid before which.
+    fn advance(session: &mut Session, frames: u32, lids: &mut Vec<(u32, Lid)>) {
+        let _ = session.poll();
+        if session.frame >= frames {
+            return;
+        }
+        let number = session.frame;
+        if let Some(turn) = session.turn(State::default())
+            && let Some(lid) = turn.lid
+        {
+            lids.push((number, lid));
+        }
+    }
+
+    #[test]
+    fn the_lid_moves_on_both_sides_before_the_same_frame() {
+        let (mut host, _, mut guest, _) = started();
+        let other = disc_identity(Some(&mut disc()));
+        let (mut first, mut second) = (Vec::new(), Vec::new());
+        let start = Instant::now();
+        let run = |host: &mut Session,
+                   guest: &mut Session,
+                   frames,
+                   first: &mut Vec<_>,
+                   second: &mut Vec<_>| {
+            while host.frame < frames || guest.frame < frames {
+                assert!(start.elapsed() < Duration::from_secs(30), "stuck");
+                advance(host, frames, first);
+                advance(guest, frames, second);
+            }
+        };
+        run(&mut host, &mut guest, 10, &mut first, &mut second);
+        host.open_lid();
+        run(&mut host, &mut guest, 30, &mut first, &mut second);
+        // The guest has no such disc, so it is sent before the lid closes.
+        host.close_lid(other, || Ok(disc()));
+        assert!(host.sending());
+        run(&mut host, &mut guest, 60, &mut first, &mut second);
+        assert_eq!(first, second);
+        assert_eq!(
+            first.iter().map(|&(_, lid)| lid).collect::<Vec<_>>(),
+            [Lid::Open, Lid::Close(other)]
+        );
+        assert_eq!(guest.disc(other).expect("a disc").length(), 300);
+        // Once there, it is not sent again.
+        host.close_lid(other, || panic!("sent twice"));
+        assert!(!host.sending());
     }
 
     #[test]

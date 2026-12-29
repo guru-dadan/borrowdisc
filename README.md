@@ -53,8 +53,9 @@ the address shown there and click **Join**. The guest is player 2 and plays
 with the host's memory cards; the guest's own cards are not changed. A guest
 without the host's disc is sent it, which can take a while; it is kept in
 memory only and is gone when they stop. Windows may ask whether to allow the
-host on your network. While playing, the lid, the disc and loading a state are
-locked.
+host on your network. While playing, the host opens and closes the lid and changes the disc for
+both, and the guest's lid follows; a disc the guest does not have is sent
+first, and the game waits for it. Loading a state is locked.
 
 That copy is still a copy: keeping it in memory does not make sharing a game
 legal. Play over netplay only with games you have the right to share, and
@@ -68,6 +69,10 @@ folder, with a search, and **Insert** puts one in the deck. **Video** sets the s
 picture and whether to start in full screen, **Audio** the volume, **System**
 the BIOS, the memory cards and the save state slot, and **Folders and update**
 the data folder and new versions. The choices are kept in `settings.ini`.
+
+**Memory cards**, also at the top, opens a window with two cards side by side,
+to copy, move, delete, import and export saves. The console does not have to
+be on.
 
 **System** can also open the **cheat scanner**, a window that lists the codes of
 a GameShark disc while the console runs it: open the disc's list of games, pick
@@ -85,6 +90,16 @@ For a game on several discs, add a text file such as `My Game.m3u` with one
 file name per line, in disc order. The shelf then shows one case, and **Disc
 1**, **Disc 2** under the console take the other discs out of it. Change discs
 as on the console: pick the disc, then close the lid.
+
+## Covers
+
+**Settings**, **Folders and update**, **Download covers** fetches box art for
+the games in your folder from the
+[libretro thumbnails](https://github.com/libretro-thumbnails/Sony_-_PlayStation)
+collection, and the shelf and the **Games** page show it. Nothing is fetched
+without that click. You can also put your own PNG files in the `covers` folder,
+named as the game. The pictures belong to their publishers and are not part of
+BorrowDisc.
 
 ## Controls
 

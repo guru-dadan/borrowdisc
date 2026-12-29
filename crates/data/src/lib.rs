@@ -31,9 +31,10 @@ const DEFAULT_SETTINGS: &str = "\
 bios =
 ";
 
-const SUBFOLDERS: [&str; 6] = [
+const SUBFOLDERS: [&str; 7] = [
     "bios",
     "games",
+    "covers",
     "memcards",
     "savestates",
     "screenshots",
@@ -65,6 +66,10 @@ impl DataDir {
 
     pub fn bios_dir(&self) -> PathBuf {
         self.root.join("bios")
+    }
+
+    pub fn covers_dir(&self) -> PathBuf {
+        self.root.join("covers")
     }
 
     pub fn games_dir(&self) -> PathBuf {

@@ -185,7 +185,7 @@ fn system_tool(name: &str) -> Command {
 }
 
 /// `curl`, limited to HTTPS.
-fn curl() -> Command {
+pub fn curl() -> Command {
     let mut command = system_tool(if cfg!(windows) { "curl.exe" } else { "curl" });
     command.args(["--silent", "--show-error", "--fail"]);
     command.args(["--proto", "=https", "--proto-redir", "=https"]);
