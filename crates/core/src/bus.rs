@@ -53,6 +53,9 @@ pub enum Width {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BusError;
 
+/// Main, video and sound memory.
+pub(crate) type Memories = (Box<[u8]>, Box<[u16]>, Box<[u8]>);
+
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Bus {
     ram: Box<[u8]>,
@@ -118,6 +121,21 @@ impl Bus {
     /// Whether the memories of a loaded state are as large as the machine's.
     pub(crate) fn memory_has_its_size(&self) -> bool {
         self.ram.len() == RAM_SIZE && self.gpu.has_its_memory() && self.spu.has_its_memory()
+    }
+
+    /// Takes the main, video and sound memory out, leaving none.
+    pub(crate) fn take_memories(&mut self) -> Memories {
+        (
+            std::mem::take(&mut self.ram),
+            self.gpu.swap_memory(Box::default()),
+            self.spu.swap_memory(Box::default()),
+        )
+    }
+
+    pub(crate) fn put_memories(&mut self, (ram, vram, sound): Memories) {
+        self.ram = ram;
+        self.gpu.swap_memory(vram);
+        self.spu.swap_memory(sound);
     }
 
     /// The main memory, for tools that only look at it.

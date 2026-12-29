@@ -1,7 +1,6 @@
 # Roadmap BorrowDisc
 
 Emulator PS1 dengan kontrol tutup disc penuh, ditulis dengan Rust.
-[PCSX-Redux](https://github.com/pcsx-redux/pcsx-redux) menjadi acuan fitur dan alat debugging, bukan basis kode.
 
 Setiap fase selesai kalau **kriteria selesai**-nya terpenuhi, bukan berdasarkan tanggal.
 
@@ -93,21 +92,21 @@ Status: intro BIOS SCPH-1001 menghasilkan suara (direkam lewat CLI `--audio`). `
 
 **Selesai kalau:** ada rilis yang bisa dipakai tanpa menyentuh terminal.
 
-## Fase 7: Alat debugging (terinspirasi PCSX-Redux)
+## Fase 7: Alat debugging
 
 Debugger sederhana (disassembler, step, breakpoint) sebaiknya sudah dibuat sejak Fase 1 di CLI. Fase ini membawanya ke GUI.
 
-- [ ] Debugger CPU: breakpoint exec/read/write, register, call stack
+- [x] Debugger CPU: breakpoint exec/read/write, register, call stack (tab Debugger di penampil; akses lewat DMA tidak tertangkap, call stack dihitung sejak debugger berjalan)
 - [x] Penampil memori, VRAM, dan register hardware (jendela sendiri, dari Settings; register yang ditampilkan: CPU, COP0, IRQ, DMA, timer, GPU, CD-ROM, dan sebagian SPU)
 - [x] Log perintah GPU dan CD-ROM (tab Commands di penampil; 4000 baris terakhir, hanya dicatat selama tab itu dibuka)
-- [ ] GDB server
-- [ ] Scripting (Lua)
+- [x] GDB server (port 3333, hanya dari komputer ini, mati secara bawaan; diuji dengan klien tiruan, belum dengan GDB asli)
 
 ## Fase 8: Performa dan lanjutan
 
 - [ ] Profiling, lalu recompiler (dynarec) x86-64 hanya jika memang dibutuhkan
 - [ ] Renderer hardware dan upscaling
-- [ ] Rewind, build Linux dan macOS, WebAssembly
+- [x] Rewind (tahan F7; sampai satu menit, mati secara bawaan, mulai dari awal kalau disc diganti; belum dicoba sambil bermain)
+- [x] Build Linux dan macOS (dirilis lewat GitHub Actions)
 
 ## Di luar cakupan untuk sekarang
 

@@ -74,6 +74,59 @@ impl System {
     }
 }
 
+/// The memories of the machine apart from the rest of it, for rewinding.
+impl System {
+    /// The machine without its memories, and the memories as words.
+    pub(crate) fn split_state(&mut self) -> (Vec<u8>, Vec<u64>) {
+        let memories = self.bus.take_memories();
+        let rest = postcard::to_stdvec(self).expect("the machine always serializes");
+        let (ram, vram, sound) = &memories;
+        let mut words = Vec::with_capacity((ram.len() + vram.len() * 2 + sound.len()) / 8);
+        words.extend(
+            ram.as_chunks()
+                .0
+                .iter()
+                .map(|&chunk| u64::from_le_bytes(chunk)),
+        );
+        words.extend(vram.as_chunks::<4>().0.iter().map(|pixels| {
+            let pixels = pixels.iter().rev();
+            pixels.fold(0, |word, &pixel| word << 16 | u64::from(pixel))
+        }));
+        words.extend(
+            sound
+                .as_chunks()
+                .0
+                .iter()
+                .map(|&chunk| u64::from_le_bytes(chunk)),
+        );
+        self.bus.put_memories(memories);
+        (rest, words)
+    }
+
+    /// Puts back what `split_state` of this machine gave.
+    pub(crate) fn join_state(&mut self, rest: &[u8], words: &[u64]) {
+        let mut memories = self.bus.take_memories();
+        let mut loaded: System = postcard::from_bytes(rest).expect("made by split_state");
+        loaded.bus.keep_media(&mut self.bus);
+        let (ram, vram, sound) = &mut memories;
+        let (ram_words, words) = words.split_at(ram.len() / 8);
+        let (vram_words, sound_words) = words.split_at(vram.len() / 4);
+        for (chunk, word) in ram.as_chunks_mut().0.iter_mut().zip(ram_words) {
+            *chunk = word.to_le_bytes();
+        }
+        for (pixels, word) in vram.as_chunks_mut::<4>().0.iter_mut().zip(vram_words) {
+            for (n, pixel) in pixels.iter_mut().enumerate() {
+                *pixel = (word >> (16 * n)) as u16;
+            }
+        }
+        for (chunk, word) in sound.as_chunks_mut().0.iter_mut().zip(sound_words) {
+            *chunk = word.to_le_bytes();
+        }
+        loaded.bus.put_memories(memories);
+        *self = loaded;
+    }
+}
+
 /// Serde for a sector on the heap.
 pub(crate) mod sector {
     use serde::de::Error;

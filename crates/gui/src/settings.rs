@@ -171,15 +171,32 @@ fn system(ui: &mut Ui, prefs: &mut Prefs, about: &About, changes: &mut Changes) 
         }
     });
     ui.separator();
+    ui.checkbox(&mut prefs.rewind, "Rewind");
+    ui.label(
+        RichText::new(
+            "Hold F7 to go back up to a minute. Uses up to 128 MB of memory, \
+             and starts over when the disc changes.",
+        )
+        .color(theme::MUTED),
+    );
+    ui.separator();
     ui.checkbox(&mut prefs.cheat_scanner, "Cheat scanner window");
     ui.label(
         RichText::new("Lists the codes of a GameShark disc while the console runs it.")
             .color(theme::MUTED),
     );
-    ui.checkbox(&mut prefs.viewer, "Memory and register viewer window");
+    ui.checkbox(&mut prefs.viewer, "Viewer and debugger window");
     ui.label(
-        RichText::new("Shows the memory, video memory and registers of the running console.")
+        RichText::new("Memory, video memory, registers, command logs and a CPU debugger.")
             .color(theme::MUTED),
+    );
+    ui.checkbox(&mut prefs.gdb_server, "GDB server");
+    ui.label(
+        RichText::new(format!(
+            "GDB on this computer can connect to port {}. The game runs on the Play page.",
+            crate::gdb::PORT
+        ))
+        .color(theme::MUTED),
     );
     changes.prefs = *prefs != before;
 }

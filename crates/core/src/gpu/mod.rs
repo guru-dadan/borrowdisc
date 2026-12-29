@@ -160,6 +160,10 @@ impl Gpu {
         self.vram.len() == VRAM_WIDTH * VRAM_HEIGHT
     }
 
+    pub(crate) fn swap_memory(&mut self, vram: Box<[u16]>) -> Box<[u16]> {
+        std::mem::replace(&mut self.vram, vram)
+    }
+
     fn reset(&mut self) {
         self.command.clear();
         self.upload = None;

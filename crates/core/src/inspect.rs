@@ -30,7 +30,7 @@ pub const REGIONS: [Region; 3] = [
     },
 ];
 
-const CPU_NAMES: [&str; 32] = [
+pub const CPU_NAMES: [&str; 32] = [
     "zero", "at", "v0", "v1", "a0", "a1", "a2", "a3", "t0", "t1", "t2", "t3", "t4", "t5", "t6",
     "t7", "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "t8", "t9", "k0", "k1", "gp", "sp", "fp",
     "ra",
@@ -49,6 +49,39 @@ impl System {
     pub fn set_tracing(&mut self, on: bool) {
         self.bus.gpu.trace.set(on);
         self.bus.cdrom.trace.set(on);
+    }
+
+    /// A byte of RAM, the scratchpad or the BIOS. Hardware registers are not
+    /// read, as reading some of them changes them.
+    pub fn peek(&self, address: u32) -> Option<u8> {
+        let physical = address & 0x1FFF_FFFF;
+        match physical {
+            0..0x0080_0000 => self.bus.ram().get(physical as usize % 0x0020_0000),
+            0x1F80_0000..0x1F80_0400 => self.bus.scratchpad.get(physical as usize & 0x3FF),
+            0x1FC0_0000..0x1FC8_0000 => self.bus.bios.get(physical as usize & 0x7_FFFF),
+            _ => None,
+        }
+        .copied()
+    }
+
+    /// The word at an aligned address, as [`peek`](Self::peek) reads it.
+    pub fn peek_word(&self, address: u32) -> Option<u32> {
+        let mut bytes = [0; 4];
+        for (n, byte) in bytes.iter_mut().enumerate() {
+            *byte = self.peek(address.wrapping_add(n as u32))?;
+        }
+        Some(u32::from_le_bytes(bytes))
+    }
+
+    /// Changes a byte of RAM or the scratchpad. Returns whether it could.
+    pub fn poke_memory(&mut self, address: u32, value: u8) -> bool {
+        let physical = address & 0x1FFF_FFFF;
+        let writable = matches!(physical, 0..0x0080_0000 | 0x1F80_0000..0x1F80_0400);
+        writable
+            && self
+                .bus
+                .write(address, crate::bus::Width::Byte, u32::from(value))
+                .is_ok()
     }
 
     /// The bytes of the region at this place in [`REGIONS`].

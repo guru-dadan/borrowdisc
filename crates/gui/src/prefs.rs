@@ -23,6 +23,10 @@ pub struct Prefs {
     pub memory_manager: bool,
     /// Whether the memory and register viewer is open.
     pub viewer: bool,
+    /// Whether GDB may connect from this computer.
+    pub gdb_server: bool,
+    /// Whether moments are kept to go back to.
+    pub rewind: bool,
 }
 
 impl Default for Prefs {
@@ -38,6 +42,8 @@ impl Default for Prefs {
             cheat_scanner: false,
             memory_manager: false,
             viewer: false,
+            gdb_server: false,
+            rewind: false,
         }
     }
 }
@@ -69,10 +75,12 @@ impl Prefs {
             cheat_scanner: yes("cheat_scanner", default.cheat_scanner),
             memory_manager: yes("memory_manager", default.memory_manager),
             viewer: yes("viewer", default.viewer),
+            gdb_server: yes("gdb_server", default.gdb_server),
+            rewind: yes("rewind", default.rewind),
         }
     }
 
-    fn values(&self) -> [(&'static str, String); 11] {
+    fn values(&self) -> [(&'static str, String); 13] {
         let yes = |on: bool| if on { "yes" } else { "no" }.to_owned();
         [
             ("stretch", yes(self.stretch)),
@@ -86,6 +94,8 @@ impl Prefs {
             ("cheat_scanner", yes(self.cheat_scanner)),
             ("memory_manager", yes(self.memory_manager)),
             ("viewer", yes(self.viewer)),
+            ("gdb_server", yes(self.gdb_server)),
+            ("rewind", yes(self.rewind)),
         ]
     }
 

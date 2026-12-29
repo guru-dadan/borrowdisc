@@ -1,14 +1,14 @@
-//! The viewer: a window of its own that shows the memory, the video memory and
-//! the registers of the console while it runs.
+//! The viewer: a window of its own with the debugging tools.
 
 use std::fmt::Write;
 use std::time::Duration;
 
+use borrowdisc_core::debug::Debugger;
 use borrowdisc_core::inspect::REGIONS;
 use borrowdisc_core::system::System;
 use eframe::egui::{self, RichText, Ui};
 
-use crate::theme;
+use crate::{debugger, theme};
 
 const VRAM: [usize; 2] = [1024, 512];
 const ROW: usize = 16;
@@ -20,6 +20,7 @@ enum Tab {
     Video,
     Registers,
     Commands,
+    Debugger,
 }
 
 #[derive(Default)]
@@ -35,6 +36,7 @@ pub struct Viewer {
     drive: bool,
     /// The lines as they were when the list was held still.
     held: Option<Vec<String>>,
+    code: debugger::Panel,
 }
 
 impl Viewer {
@@ -43,8 +45,18 @@ impl Viewer {
         self.tab == Tab::Commands
     }
 
+    /// Whether the debugger has to drive the console.
+    pub fn wants_debugger(&self) -> bool {
+        self.tab == Tab::Debugger
+    }
+
     /// Draws the window. Returns `false` once the user has closed it.
-    pub fn show(&mut self, ctx: &egui::Context, system: Option<&System>) -> bool {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        mut system: Option<&mut System>,
+        debugger: &mut Debugger,
+    ) -> bool {
         let builder = egui::ViewportBuilder::default()
             .with_title("BorrowDisc viewer")
             .with_inner_size([1060.0, 640.0]);
@@ -59,12 +71,13 @@ impl Viewer {
                         (Tab::Video, "Video memory"),
                         (Tab::Registers, "Registers"),
                         (Tab::Commands, "Commands"),
+                        (Tab::Debugger, "Debugger"),
                     ] {
                         ui.selectable_value(&mut self.tab, tab, name);
                     }
                 });
                 ui.separator();
-                let Some(system) = system else {
+                let Some(system) = system.as_deref_mut() else {
                     ui.label("Start the console to see inside it.");
                     return;
                 };
@@ -73,6 +86,7 @@ impl Viewer {
                     Tab::Video => self.video(ui, system),
                     Tab::Registers => registers(ui, system),
                     Tab::Commands => self.commands(ui, system),
+                    Tab::Debugger => self.code.show(ui, system, debugger),
                 }
             });
             ui.ctx().request_repaint_after(Duration::from_millis(100));

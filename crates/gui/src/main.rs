@@ -7,12 +7,15 @@ mod audio;
 mod bindings;
 mod cheats;
 mod controls;
+mod debugger;
 mod deck;
 mod games;
+mod gdb;
 mod input;
 mod journal;
 mod memory;
 mod prefs;
+mod rewinder;
 mod scanner;
 mod settings;
 mod setup;
@@ -27,6 +30,7 @@ use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
 use borrowdisc_core::cdrom::DriveState;
+use borrowdisc_core::debug::Debugger;
 use borrowdisc_core::disc::Disc as Image;
 use borrowdisc_core::spu::SAMPLE_RATE;
 use borrowdisc_core::system::System;
@@ -175,6 +179,9 @@ struct App {
     scanner: scanner::Scanner,
     memory: memory::Manager,
     viewer: viewer::Viewer,
+    debugger: Debugger,
+    gdb: Option<gdb::Server>,
+    rewinder: rewinder::Rewinder,
     toggle_fullscreen: bool,
     /// The screen takes the whole window below the header.
     theater: bool,
@@ -218,6 +225,9 @@ impl App {
             scanner: scanner::Scanner::default(),
             memory: memory::Manager::default(),
             viewer: viewer::Viewer::default(),
+            debugger: Debugger::default(),
+            gdb: None,
+            rewinder: rewinder::Rewinder::default(),
             toggle_fullscreen: false,
             theater: false,
             next_frame: Instant::now(),
@@ -237,6 +247,7 @@ impl App {
     /// Turns the console off and forgets its picture and errors.
     fn power_off(&mut self) {
         self.save_cards(Duration::ZERO);
+        self.rewinder.clear();
         self.system = None;
         self.texture = None;
         self.audio = None;
@@ -316,6 +327,9 @@ impl App {
     }
 
     fn follow(&mut self, effect: Effect) {
+        if !matches!(effect, Effect::None) {
+            self.rewinder.clear();
+        }
         match effect {
             Effect::None => {}
             Effect::PowerOff => self.power_off(),
@@ -335,6 +349,7 @@ impl App {
                             Err(message) => self.error = Some(message),
                         }
                         self.system = Some(system);
+                        self.debugger.reset();
                         self.next_frame = Instant::now();
                         // The console also runs without sound.
                         match Audio::open() {
@@ -541,6 +556,13 @@ impl App {
                 // The lid is as it was when the state was saved.
                 self.deck.lid_open = system.bus.cdrom.state() == DriveState::Open;
                 self.error = None;
+                // The calls seen belong to the console as it was.
+                let paused = self.debugger.stopped().is_some();
+                self.debugger.reset();
+                self.rewinder.clear();
+                if paused {
+                    self.debugger.pause();
+                }
                 self.notify("State loaded.");
             }
             Err(message) => self.notify(&format!("Cannot load the state: {message}")),
@@ -554,10 +576,15 @@ impl App {
 
     /// Runs one frame of the console and returns how long it lasts there.
     fn emulate_frame(&mut self) -> Duration {
+        let debugging = self.debugging();
         let Some(system) = &mut self.system else {
             return FRAME_TIME;
         };
-        system.run_frame();
+        if debugging {
+            self.debugger.run_frame(system);
+        } else {
+            system.run_frame();
+        }
         let mut samples = system.bus.spu.take_samples();
         let length = duration_of(&samples);
         self.prefs.apply_volume(&mut samples);
@@ -565,6 +592,11 @@ impl App {
             audio.push(&samples);
         }
         self.save_cards(CARD_PAUSE);
+        if self.prefs.rewind
+            && let Some(system) = &mut self.system
+        {
+            self.rewinder.frame(system);
+        }
         let Some(system) = &mut self.system else {
             return length;
         };
@@ -572,6 +604,73 @@ impl App {
         // Losing console output must not stop the emulator.
         let _ = std::io::stdout().write_all(&text);
         length
+    }
+
+    /// Whether the debugger drives the console, which is slower.
+    fn debugging(&self) -> bool {
+        self.gdb.as_ref().is_some_and(gdb::Server::connected)
+            || self.prefs.viewer
+                && (self.viewer.wants_debugger()
+                    || !self.debugger.breakpoints().is_empty()
+                    || self.debugger.stopped().is_some())
+    }
+
+    /// Starts or stops the GDB server as the settings say, and serves it.
+    fn serve_gdb(&mut self, ctx: &egui::Context) {
+        if !self.prefs.gdb_server {
+            if self.gdb.take().is_some() {
+                self.debugger.resume();
+            }
+            return;
+        }
+        if self.gdb.is_none() {
+            match gdb::Server::start(gdb::PORT) {
+                Ok(server) => self.gdb = Some(server),
+                Err(error) => {
+                    self.error = Some(format!("GDB server: {error}"));
+                    self.prefs.gdb_server = false;
+                    self.save_prefs();
+                    return;
+                }
+            }
+        }
+        if let Some(server) = &mut self.gdb
+            && let Some(news) = server.poll(self.system.as_mut(), &mut self.debugger)
+        {
+            self.log(news);
+            self.notify(news);
+        }
+        ctx.request_repaint_after(Duration::from_millis(20));
+    }
+
+    /// Goes back through the moments while F7 or its button is held.
+    fn rewinding(&mut self, ctx: &egui::Context) -> bool {
+        let held = self.rewinder.button_held || ctx.input(|input| input.key_down(egui::Key::F7));
+        let Some(system) = &mut self.system else {
+            return false;
+        };
+        if !(held && self.prefs.rewind) {
+            return false;
+        }
+        if self.rewinder.back(system) {
+            // The calls seen belong to the console as it was.
+            let paused = self.debugger.stopped().is_some();
+            self.debugger.reset();
+            if paused {
+                self.debugger.pause();
+            }
+            for port in 0..bindings::PORTS {
+                self.input.rumble(port, [0; 2]);
+            }
+        }
+        // Silence while going back is not the console falling behind.
+        if let Some(audio) = &self.audio {
+            audio.take_dry();
+        }
+        self.next_frame = Instant::now();
+        self.update_texture(ctx);
+        ctx.request_repaint_after(Duration::from_millis(20));
+        true
     }
 
     fn sound_low(&self) -> bool {
@@ -745,7 +844,7 @@ impl App {
     }
 
     /// The buttons of the running console, under the screen.
-    fn toolbar(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    fn toolbar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         // A button moves to the next row instead of breaking its label.
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         let mut add = |ui: &mut egui::Ui, label: &str, enabled: bool, action: Action| {
@@ -757,7 +856,11 @@ impl App {
         add(ui, "Boot BIOS", bios, Action::Boot);
         add(ui, "Start over", true, Action::StartOver);
         add(ui, "Rescan", true, Action::Rescan);
+        let mut rewind_held = false;
         if let Some(system) = &self.system {
+            if self.prefs.rewind {
+                rewind_held = view::hold_button(ui, "Rewind (F7)");
+            }
             add(ui, "Save (F5)", true, Action::SaveState);
             add(ui, "Load (F8)", true, Action::LoadState);
             add(ui, "Screenshot (F12)", true, Action::Screenshot);
@@ -783,6 +886,7 @@ impl App {
             add(ui, "Theater (T)", true, Action::ToggleTheater);
         }
         add(ui, "Full screen", true, Action::ToggleFullscreen);
+        self.rewinder.button_held = rewind_held;
     }
 
     /// The line under the header about new versions.
@@ -1051,7 +1155,24 @@ impl eframe::App for App {
         if self.updater.busy() {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
+        self.serve_gdb(ctx);
+        // With its window closed, nobody could let a stopped console go on.
+        if !self.debugging() {
+            self.debugger.resume();
+        }
+        if !self.prefs.rewind {
+            self.rewinder.clear();
+        }
         if !self.emulating() {
+            return;
+        }
+        if self.rewinding(ctx) {
+            return;
+        }
+        if self.debugger.stopped().is_some() {
+            self.next_frame = Instant::now();
+            self.update_texture(ctx);
+            ctx.request_repaint_after(Duration::from_millis(50));
             return;
         }
         let now = Instant::now();
@@ -1080,6 +1201,10 @@ impl eframe::App for App {
                 // the sound's sake do not put off the ones after them.
                 let earliest = now.checked_sub(length).unwrap_or(now);
                 self.next_frame = (self.next_frame + length).clamp(earliest, done + length);
+                if self.debugger.stopped().is_some() {
+                    self.notify("Paused by the debugger.");
+                    break;
+                }
                 if done < self.next_frame && !self.sound_low() {
                     break;
                 }
@@ -1190,7 +1315,11 @@ impl eframe::App for App {
         if let Some(system) = &mut self.system {
             system.set_tracing(self.prefs.viewer && self.viewer.wants_commands());
         }
-        if self.prefs.viewer && !self.viewer.show(ui.ctx(), self.system.as_ref()) {
+        if self.prefs.viewer
+            && !self
+                .viewer
+                .show(ui.ctx(), self.system.as_mut(), &mut self.debugger)
+        {
             self.prefs.viewer = false;
             self.save_prefs();
             ui.ctx().request_repaint();

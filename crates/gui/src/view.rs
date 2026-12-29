@@ -107,6 +107,15 @@ pub fn theater_button(ui: &mut Ui, place: Rect) -> bool {
 
 /// A quiet button that only shows its background under the pointer.
 pub fn tool_button(ui: &mut Ui, label: &str, enabled: bool) -> bool {
+    flat_button(ui, label, enabled, egui::Sense::click()).clicked()
+}
+
+/// A tool button that acts for as long as it is held.
+pub fn hold_button(ui: &mut Ui, label: &str) -> bool {
+    flat_button(ui, label, true, egui::Sense::drag()).is_pointer_button_down_on()
+}
+
+fn flat_button(ui: &mut Ui, label: &str, enabled: bool, sense: egui::Sense) -> egui::Response {
     let color = if enabled { INK } else { MUTED };
     // Not in a scope: in a wrapping row the button itself has to be placed.
     let before = ui.visuals().widgets.clone();
@@ -118,10 +127,12 @@ pub fn tool_button(ui: &mut Ui, label: &str, enabled: bool) -> bool {
     widgets.active.weak_bg_fill = LINE;
     widgets.active.bg_stroke = Stroke::NONE;
     let label = RichText::new(label).font(text(15.0)).color(color);
-    let button = egui::Button::new(label).min_size(vec2(0.0, 36.0));
+    let button = egui::Button::new(label)
+        .min_size(vec2(0.0, 36.0))
+        .sense(sense);
     let response = ui.add_enabled(enabled, button);
     ui.visuals_mut().widgets = before;
-    response.clicked()
+    response
 }
 
 /// The background of a panel, with a soft shadow.

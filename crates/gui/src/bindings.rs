@@ -12,10 +12,11 @@ pub const ANALOG: usize = 16;
 pub const PORTS: usize = 2;
 
 /// Keys the window uses itself.
-pub const RESERVED_KEYS: [Key; 7] = [
+pub const RESERVED_KEYS: [Key; 8] = [
     Key::L,
     Key::T,
     Key::F5,
+    Key::F7,
     Key::F8,
     Key::F11,
     Key::F12,

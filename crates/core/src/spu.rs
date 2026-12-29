@@ -253,6 +253,10 @@ impl Spu {
         self.ram.len() == RAM_SIZE
     }
 
+    pub(crate) fn swap_memory(&mut self, ram: Box<[u8]>) -> Box<[u8]> {
+        std::mem::replace(&mut self.ram, ram)
+    }
+
     fn register(&self, offset: u32) -> u16 {
         self.registers[offset as usize / 2]
     }

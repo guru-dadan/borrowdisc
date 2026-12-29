@@ -89,6 +89,7 @@ starts as controller 1; the table shows its defaults.
 | Analog mode | A | Guide button, if the system passes it on |
 | Open or close the lid | L | |
 | Save state, load state | F5, F8 | |
+| Rewind, when switched on in **Settings** | Hold F7 | |
 | Theater mode: a large screen under the menu | T (Esc leaves) | |
 | Full screen | F11 (Esc leaves) | |
 | Screenshot, saved in `screenshots` | F12 | |
@@ -96,7 +97,7 @@ starts as controller 1; the table shows its defaults.
 **Settings** at the top has **Controls**, with a drawing of each controller:
 click a button on it to give it another key or gamepad button, or set all
 gamepad buttons one after another. Buttons held down light up. The choice is kept
-in `controls.ini` in the data folder. L, T, F5, F8, F11, F12 and Esc are taken by
+in `controls.ini` in the data folder. L, T, F5, F7, F8, F11, F12 and Esc are taken by
 the window. A green dot or name is a button you set, grey is a default, red
 has nothing.
 
@@ -108,6 +109,11 @@ A save state keeps the whole console at one moment. There are four slots per
 disc, chosen in **Settings**, kept in the `savestates` folder; saving again
 replaces the slot. An update of
 BorrowDisc may make older states unreadable, so also save in the game.
+
+**Rewind** goes back up to a minute while you hold F7 or the button under the
+screen. It is off until you switch it on in **Settings**, uses up to 128 MB of
+memory, and starts over when the disc changes. It does not undo saves on a
+memory card.
 
 Memory cards are `card1.mcr` and `card2.mcr` in the `memcards` folder. They
 are plain 128 KB images, as other emulators use.
