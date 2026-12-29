@@ -40,7 +40,7 @@ pub struct About {
     pub bios: Option<String>,
     pub updating: bool,
     /// What the netplay session is doing, if there is one.
-    pub netplay: Option<&'static str>,
+    pub netplay: Option<String>,
     pub netplay_ended: Option<String>,
     /// The address of this computer, while there is a session.
     pub address: Option<IpAddr>,
@@ -156,13 +156,15 @@ fn netplay_page(ui: &mut Ui, prefs: &mut Prefs, about: &About, changes: &mut Cha
     title(ui, "Netplay");
     ui.label(
         RichText::new(
-            "Two computers on one network, with the same BorrowDisc, BIOS and disc \
-             in the tray. Each player uses their own Controller 1. The guest is \
-             player 2 and plays with the host's memory cards.",
+            "Two computers on one network, with the same BorrowDisc and BIOS. Each \
+             player uses their own Controller 1. The guest is player 2 and plays \
+             with the host's memory cards. A guest without the host's disc gets it \
+             for as long as they play; it is kept in memory and never saved. Share \
+             only games you may.",
         )
         .color(theme::MUTED),
     );
-    if let Some(status) = about.netplay {
+    if let Some(status) = &about.netplay {
         ui.label(RichText::new(status).strong());
         if let Some(address) = about.address {
             ui.label(format!("Address of this computer: {address}"));

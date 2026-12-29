@@ -734,7 +734,7 @@ impl App {
                 .unwrap_or_default(),
             bios: data.and_then(|data| data.setting("bios").ok().flatten()),
             updating: self.updater.busy(),
-            netplay: self.netplay.session.as_ref().map(|s| s.status()),
+            netplay: self.netplay.session.as_ref().map(netplay::Session::status),
             netplay_ended: self.netplay.ended.clone(),
             address: self.netplay.address,
         }

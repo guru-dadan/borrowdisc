@@ -6,10 +6,11 @@ use std::time::{Duration, Instant};
 
 use borrowdisc_core::cdrom::DriveState;
 use borrowdisc_core::sio::MemCard;
+use borrowdisc_data::open_disc;
 use eframe::egui;
 
 use crate::audio::Audio;
-use crate::deck::Phase;
+use crate::deck::{Disc, Phase};
 use crate::input::State;
 use crate::netplay::{self, Event, Identity, Session, Start};
 use crate::{Action, App, CATCH_UP, Page, bindings, boot, update};
@@ -28,6 +29,8 @@ pub struct Netplay {
     /// Why the last session ended.
     pub ended: Option<String>,
     pub address: Option<IpAddr>,
+    /// What was in the guest's deck before the host's disc took its place.
+    own_disc: Option<Option<Disc>>,
 }
 
 /// What the user asks for on the Netplay page.
@@ -121,6 +124,7 @@ impl App {
 
     fn netplay_event(&mut self, event: Event) {
         match event {
+            Event::Wanted => self.send_disc(),
             Event::Joined => {
                 if let Err(message) = self.send_game() {
                     self.end_netplay(&message);
@@ -144,6 +148,19 @@ impl App {
         self.apply(Action::Show(Page::Play));
         self.next_frame = Instant::now();
         self.notify("Netplay started.");
+    }
+
+    /// The host: sends the image of the disc in the tray.
+    fn send_disc(&mut self) {
+        let file = self.deck.disc.as_ref().and_then(|disc| disc.file.as_ref());
+        let (Some(file), Some(data)) = (file, &self.library.data) else {
+            return self.end_netplay("There is no disc to send.");
+        };
+        // Opened again on the sending thread, and read there.
+        let path = data.games_dir().join(file);
+        if let Some(session) = &mut self.netplay.session {
+            session.send_disc(move || open_disc(&path));
+        }
     }
 
     /// The host: switches the console on if need be, and sends it.
@@ -193,7 +210,16 @@ impl App {
     }
 
     fn load_game(&mut self, start: &Start) -> Result<(), String> {
-        let image = self.image()?;
+        let borrowed = self.netplay.session.as_mut().and_then(Session::host_disc);
+        let image = match borrowed {
+            Some(image) => {
+                // Shown in the deck, and put back when the session ends.
+                let shown = image.as_ref().map(|_| Disc::from_file_name("Host's disc"));
+                self.netplay.own_disc = Some(std::mem::replace(&mut self.deck.disc, shown));
+                image
+            }
+            None => self.image()?,
+        };
         let system = self.system.as_mut().ok_or("The console is off.")?;
         system
             .load_state(&start.state)
@@ -219,6 +245,9 @@ impl App {
             self.deck.lid_open = true;
             self.deck.phase = Phase::Idle;
             self.deck.running = None;
+            if let Some(own) = self.netplay.own_disc.take() {
+                self.deck.disc = own;
+            }
         } else {
             self.save_cards(Duration::ZERO);
         }

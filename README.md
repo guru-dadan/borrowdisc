@@ -48,12 +48,17 @@ or another program is holding is waited for, for up to a minute.
 ## Netplay
 
 Two computers on one local network can play together. Both need the same
-version of BorrowDisc, the same BIOS and the same disc in the tray. On one,
-open **Settings**, **Netplay** and click **Host a game**; on the other, type
+version of BorrowDisc and the same BIOS. On one, open **Settings**, **Netplay** and click **Host a game**; on the other, type
 the address shown there and click **Join**. The guest is player 2 and plays
-with the host's memory cards; the guest's own cards are not changed. Windows
-may ask whether to allow the host on your network. While playing, the lid,
-the disc and loading a state are locked.
+with the host's memory cards; the guest's own cards are not changed. A guest
+without the host's disc is sent it, which can take a while; it is kept in
+memory only and is gone when they stop. Windows may ask whether to allow the
+host on your network. While playing, the lid, the disc and loading a state are
+locked.
+
+That copy is still a copy: keeping it in memory does not make sharing a game
+legal. Play over netplay only with games you have the right to share, and
+check the law where you live. BorrowDisc comes with no games.
 
 ## Settings
 
