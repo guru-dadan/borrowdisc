@@ -70,7 +70,9 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - run: rustup default stable
       - run: cargo test --workspace --locked
-      - run: cargo build --release --locked -p borrowdisc-gui
+      # Trained first on a program of our own, which makes emulation much faster.
+      - run: bash .github/scripts/pgo-build.sh
+        shell: bash
       - name: Build the installer
         shell: pwsh
         run: |
@@ -118,7 +120,9 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - run: cargo test --workspace --locked
-      - run: cargo build --release --locked -p borrowdisc-gui
+      # Trained first on a program of our own, which makes emulation much faster.
+      - run: bash .github/scripts/pgo-build.sh
+        shell: bash
       # Pinned by checksum, because the tool is run on the build machine.
       - name: Get appimagetool
         run: |
@@ -146,9 +150,9 @@ jobs:
       - run: rustup default stable
       - run: rustup target add x86_64-apple-darwin
       - run: cargo test --workspace --locked
-      # The Intel program is cross-compiled and not tested here.
-      - run: cargo build --release --locked -p borrowdisc-gui --target aarch64-apple-darwin
-      - run: cargo build --release --locked -p borrowdisc-gui --target x86_64-apple-darwin
+      # The Intel program is cross-compiled and not tested here. Each is trained
+      # on its own; the Intel training runs under Rosetta.
+      - run: bash .github/scripts/pgo-build.sh aarch64-apple-darwin x86_64-apple-darwin
       - name: Build the application and the disk image
         run: bash packaging/macos.sh "$VERSION"
       - uses: actions/upload-artifact@v7

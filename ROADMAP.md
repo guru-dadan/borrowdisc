@@ -103,11 +103,37 @@ Debugger sederhana (disassembler, step, breakpoint) sebaiknya sudah dibuat sejak
 
 ## Fase 8: Performa dan lanjutan
 
-- [ ] Profiling, lalu recompiler (dynarec) x86-64 hanya jika memang dibutuhkan
+- [ ] Profiling, lalu recompiler (dynarec) x86-64 hanya jika memang dibutuhkan (profiling awal dengan Crash Warped, kira-kira: CPU 39%, timing video 15%, menggambar 15%, loop luar 12%, timer 9%, sisanya 10%; tiga perampingan kecil tidak mempercepat. PGO: Crash Warped dari 7,0 menjadi 4,5 ms per frame di core cepat dan dari 17,5 menjadi 9,6 ms di core hemat daya, hasil emulasi sama; sudah dipasang di workflow rilis dengan program latihan sendiri, belum dicoba di GitHub Actions)
 - [ ] Renderer hardware dan upscaling
 - [x] Rewind (tahan F7; sampai satu menit, mati secara bawaan, mulai dari awal kalau disc diganti; belum dicoba sambil bermain)
 - [x] Build Linux dan macOS (dirilis lewat GitHub Actions)
 
+## Fase 9: Netplay LAN
+
+Tiap PC menjalankan emulatornya sendiri; yang dikirim hanya input. Tidak perlu menunggu Fase 8 selesai. Lewat internet boleh dicoba, dengan latensi sebagai risiko pengguna.
+
+- [ ] Sambungkan dua PC di LAN (tuan rumah dan tamu)
+- [ ] Cek kesamaan versi, BIOS, dan disc sebelum mulai
+- [ ] Jalankan serempak: input pemain 1 dan 2 dengan jeda input yang bisa diatur
+- [ ] Samakan memory card dari tuan rumah, tanpa menimpa kartu milik tamu
+- [ ] Buka tutup dan ganti disc ikut tersinkron
+- [ ] Deteksi kalau kedua emulator mulai berbeda (desync)
+
+**Selesai kalau:** dua PC di LAN bisa memainkan satu game berdua sampai tamat satu stage tanpa desync.
+
+## Fase 10: BIOS bawaan
+
+BIOS buatan sendiri yang ikut di aplikasi, sehingga pengguna tidak perlu mencari BIOS. BIOS asli tetap bisa dipilih. Ditulis dari nol berdasarkan dokumentasi: kode, logo, dan huruf dari BIOS Sony tidak boleh disalin. Alat kompilasinya diputuskan sebelum mulai.
+
+- [ ] Boot: inisialisasi hardware dan memuat executable dari disc
+- [ ] Fungsi kernel dasar: exception, interrupt, event, thread, controller
+- [ ] Fungsi CD-ROM dan memory card
+- [ ] Huruf sendiri untuk game yang memakai font BIOS
+- [ ] Uji dengan test ROM, lalu game satu per satu (catat daftar kompatibilitas)
+- [ ] Coba tukar disc dengan disc cheat, yang bergantung pada bagian dalam BIOS
+
+**Selesai kalau:** game yang diuji bisa dimainkan tanpa BIOS asli.
+
 ## Di luar cakupan untuk sekarang
 
-Link cable, netplay, PocketStation, hardware arcade, dan BIOS pengganti buatan sendiri.
+Link cable, PocketStation, dan hardware arcade.
