@@ -2,14 +2,17 @@
 //! Sources: <https://psx-spx.consoledev.net/controllersandmemorycards/> and
 //! <https://psx-spx.consoledev.net/kernelbios/>
 //!
-//! Every call finishes its work before it returns, and delivers the events of a
-//! call that goes on by itself on a console right away.
+//! Every call finishes its work before it returns, but the events of a call that
+//! goes on by itself on a console arrive some VBlanks later, as programs expect:
+//! they get ready to wait only after the call has returned. Which events a call
+//! delivers, of the card functions, of the card itself or both, and when, was
+//! seen on SCPH-1001 with `cardtest`.
 //! Not there yet: replacements for broken sectors and `undelete`.
 
 use core::ptr::{read_volatile, write_volatile};
 
 use crate::disc::SECTOR;
-use crate::events::deliver;
+use crate::events::{deliver, undeliver};
 use crate::files;
 
 const DATA: *mut u8 = 0x1F80_1040 as *mut u8;
@@ -18,6 +21,9 @@ const MODE: *mut u16 = 0x1F80_1048 as *mut u16;
 const CONTROL: *mut u16 = 0x1F80_104A as *mut u16;
 const BAUD: *mut u16 = 0x1F80_104E as *mut u16;
 const I_STAT: *mut u32 = 0x1F80_1070 as *mut u32;
+const I_MASK: *mut u32 = 0x1F80_1074 as *mut u32;
+/// The bit of VBlank in the interrupt controller.
+const VBLANK: u32 = 1;
 
 /// The bit of the serial port in the interrupt controller.
 const PORT_IRQ: u32 = 1 << 7;
@@ -53,6 +59,135 @@ const FIRST: u8 = 0x51;
 const MIDDLE: u8 = 0x52;
 const LAST: u8 = 0x53;
 const FREE: u8 = 0xA0;
+
+/// VBlanks until a call is over. SCPH-1001 was seen to take two or more.
+const DELAY: u32 = 2;
+
+/// What `_card_status` answers.
+const READY: u32 = 0x01;
+const READING: u32 = 0x02;
+const WRITING: u32 = 0x04;
+const ASKING: u32 = 0x08;
+
+/// Which classes of events a call delivers.
+const OF_CARD: u32 = 1;
+const OF_FUNCTIONS: u32 = 2;
+/// A sector that the program itself asked for.
+const OF_SECTOR: u32 = 4;
+
+/// Calls the functions and readies the events of a call. Of the card itself,
+/// SCPH-1001 calls the functions but leaves no event ready, except after a
+/// sector the program asked for: a game was seen to find that event a frame
+/// later (`cardtest`, which looks much later, finds none).
+fn tell(classes: u32, spec: u32) {
+    if classes & OF_SECTOR != 0 {
+        deliver(HARDWARE, spec);
+    }
+    if classes & OF_CARD != 0 {
+        deliver(HARDWARE, spec);
+        undeliver(HARDWARE, spec);
+    }
+    if classes & OF_FUNCTIONS != 0 {
+        deliver(SOFTWARE, spec);
+    }
+}
+
+/// The events of a call on files, which are over when it returns: the functions
+/// are called, and no event is left ready.
+fn told(classes: u32, spec: u32) {
+    tell(classes, spec);
+    if classes & OF_FUNCTIONS != 0 {
+        undeliver(SOFTWARE, spec);
+    }
+}
+
+/// What a call has still to tell.
+#[derive(Clone, Copy)]
+struct Pending {
+    /// VBlanks left, or 0 if there is nothing to tell.
+    frames: u32,
+    busy: u32,
+    classes: u32,
+    spec: u32,
+}
+
+const NOTHING: Pending = Pending {
+    frames: 0,
+    busy: 0,
+    classes: 0,
+    spec: 0,
+};
+
+static mut PENDING: [Pending; 2] = [NOTHING; 2];
+
+/// The interrupt changes these behind the back of a program.
+fn pending(port: usize) -> *mut Pending {
+    (&raw mut PENDING).cast::<Pending>().wrapping_add(port & 1)
+}
+
+/// Keeps an event for later. Without VBlank interrupts there is no later.
+fn later(port: usize, busy: u32, classes: u32, spec: u32) {
+    // One thing per card at a time: what was still to tell is told now.
+    settle(port);
+    // SAFETY: a register of the interrupt controller.
+    if unsafe { read_volatile(I_MASK) } & VBLANK == 0 {
+        tell(classes, spec);
+        return;
+    }
+    let next = Pending {
+        frames: DELAY,
+        busy,
+        classes,
+        spec,
+    };
+    // SAFETY: the entry of this port.
+    alone(|| unsafe { write_volatile(pending(port), next) });
+}
+
+/// Tells now what a card still has to tell.
+fn settle(port: usize) {
+    let now = alone(|| {
+        // SAFETY: the entry of this port.
+        unsafe {
+            let now = read_volatile(pending(port));
+            write_volatile(pending(port), NOTHING);
+            now
+        }
+    });
+    if now.frames != 0 {
+        tell(now.classes, now.spec);
+    }
+}
+
+/// Called by the kernel at every VBlank.
+pub fn tick() {
+    for port in 0..2 {
+        // SAFETY: the entry of this port; interrupts are off in the handler.
+        let mut now = unsafe { read_volatile(pending(port)) };
+        if now.frames == 0 {
+            continue;
+        }
+        now.frames -= 1;
+        if now.frames == 0 {
+            // SAFETY: as above. Emptied first, as the event's function may call
+            // the card again.
+            unsafe { write_volatile(pending(port), NOTHING) };
+            tell(now.classes, now.spec);
+        } else {
+            // SAFETY: as above.
+            unsafe { write_volatile(pending(port), now) };
+        }
+    }
+}
+
+/// `StartCARD2`: the VBlank interrupt is what tells a program that a card is
+/// done.
+pub extern "C" fn start() -> u32 {
+    // SAFETY: a register of the interrupt controller.
+    unsafe { write_volatile(I_MASK, read_volatile(I_MASK) | VBLANK) }
+    interrupts_on();
+    1
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Fault {
@@ -435,12 +570,17 @@ pub extern "C" fn open(path: *const u8, mode: u32) -> u32 {
     let Some(handle) = free_handle() else {
         return fail(NO_HANDLE);
     };
+    let mut classes = OF_CARD;
     let first = match (find(port, name), mode & 0x200 != 0) {
         (Some(_), true) => return fail(EXISTS),
         (Some(first), false) => first,
         (None, false) => return fail(NOT_FOUND),
         (None, true) => match create(port, name, mode >> 16) {
-            Ok(first) => first,
+            Ok(first) => {
+                // Writing the directory is told of as well.
+                classes |= OF_FUNCTIONS;
+                first
+            }
             Err(error) => return fail(error),
         },
     };
@@ -453,6 +593,7 @@ pub extern "C" fn open(path: *const u8, mode: u32) -> u32 {
         mode,
         ..CLOSED
     };
+    told(classes, DONE);
     keep(handle, file)
 }
 
@@ -538,9 +679,16 @@ fn transfer(handle: u32, memory: *mut u8, length: u32, write: bool) -> u32 {
     file.position += length;
     // A file opened with bit 15 is told of the end by an event.
     if file.mode & 0x8000 != 0 {
-        deliver(SOFTWARE, DONE);
+        let busy = if write { WRITING } else { READING };
+        later(port, busy, OF_FUNCTIONS, DONE);
         return 0;
     }
+    let classes = if write {
+        OF_CARD | OF_FUNCTIONS
+    } else {
+        OF_CARD
+    };
+    told(classes, DONE);
     length
 }
 
@@ -625,7 +773,14 @@ pub extern "C" fn nextfile(to: *mut Entry) -> *mut Entry {
         name[..name_of(entry).len()].copy_from_slice(name_of(entry));
         let found = Entry {
             name,
-            attributes: u32::from(entry[0] & 0xF0),
+            // As on SCPH-1001, the zero that ends a name of 20 characters
+            // lands in the attributes and clears them, so that a program reads
+            // the name to its end and no further.
+            attributes: if name_of(entry).len() < name.len() {
+                u32::from(entry[0] & 0xF0)
+            } else {
+                0
+            },
             size: u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]),
             next: 0,
             sector: (n as u32 + 1) * FRAMES,
@@ -683,6 +838,12 @@ pub extern "C" fn firstfile(path: *const u8, to: *mut Entry) -> *mut Entry {
         Ok(found) => found,
         Err(error) => {
             set_error(error);
+            // SAFETY: the program gave a string.
+            if let Some((port, _)) = unsafe { parse(path) }
+                && flag(port).is_err()
+            {
+                told(OF_CARD, ABSENT);
+            }
             return core::ptr::null_mut();
         }
     };
@@ -694,7 +855,11 @@ pub extern "C" fn firstfile(path: *const u8, to: *mut Entry) -> *mut Entry {
         write_volatile(&raw mut PATTERN, pattern);
         write_volatile(&raw mut SEARCHED, (port, 0));
     }
-    nextfile(to)
+    let found = nextfile(to);
+    // A search of a card is told of, whether it found anything or not.
+    let spec = if flag(port).is_ok() { DONE } else { ABSENT };
+    told(OF_CARD, spec);
+    found
 }
 
 pub extern "C" fn erase(path: *const u8) -> u32 {
@@ -707,6 +872,9 @@ pub extern "C" fn erase(path: *const u8) -> u32 {
         }
         Ok(())
     });
+    if result.is_ok() {
+        told(OF_CARD | OF_FUNCTIONS, DONE);
+    }
     result.map_err(set_error).is_ok().into()
 }
 
@@ -729,6 +897,9 @@ pub extern "C" fn rename(old: *const u8, new: *const u8) -> u32 {
         name[..new.len()].copy_from_slice(new);
         store(port, n).map_err(|_| IO)
     });
+    if result.is_ok() {
+        told(OF_CARD | OF_FUNCTIONS, DONE);
+    }
     result.map_err(set_error).is_ok().into()
 }
 
@@ -748,34 +919,36 @@ fn port_of(slot: u32) -> usize {
 
 /// `_card_info`: whether there is a card, and whether it is new.
 pub extern "C" fn info(slot: u32) -> u32 {
-    match flag(port_of(slot)) {
-        Ok(flag) if flag & 8 != 0 => deliver(SOFTWARE, NEW),
-        Ok(_) => deliver(SOFTWARE, DONE),
-        Err(_) => deliver(SOFTWARE, ABSENT),
-    }
+    let port = port_of(slot);
+    let spec = match flag(port) {
+        Ok(flag) if flag & 8 != 0 => NEW,
+        Ok(_) => DONE,
+        Err(_) => ABSENT,
+    };
+    later(port, ASKING, OF_CARD | OF_FUNCTIONS, spec);
     1
 }
 
 /// `_card_load`: reads the directory of a card.
 pub extern "C" fn load_card(slot: u32) -> u32 {
-    match load(port_of(slot)) {
-        Ok(()) => deliver(SOFTWARE, DONE),
-        Err(Fault::Bad) => deliver(SOFTWARE, NEW),
-        Err(Fault::Absent) => deliver(SOFTWARE, ABSENT),
-    }
+    let port = port_of(slot);
+    let spec = match load(port) {
+        Ok(()) => DONE,
+        Err(Fault::Bad) => NEW,
+        Err(Fault::Absent) => ABSENT,
+    };
+    later(port, READING, OF_CARD | OF_FUNCTIONS, spec);
     1
 }
 
 /// Tells a program how reading or writing one sector went.
-fn report(result: Result<(), Fault>) -> u32 {
-    deliver(
-        HARDWARE,
-        match result {
-            Ok(()) => DONE,
-            Err(Fault::Absent) => ABSENT,
-            Err(Fault::Bad) => FAILED,
-        },
-    );
+fn report(port: usize, busy: u32, result: Result<(), Fault>) -> u32 {
+    let spec = match result {
+        Ok(()) => DONE,
+        Err(Fault::Absent) => ABSENT,
+        Err(Fault::Bad) => FAILED,
+    };
+    later(port, busy, OF_SECTOR, spec);
     1
 }
 
@@ -785,7 +958,8 @@ pub extern "C" fn card_read(slot: u32, sector: u32, to: *mut u8) -> u32 {
     }
     // SAFETY: the program gave room for a sector.
     let to = unsafe { &mut *to.cast::<[u8; FRAME]>() };
-    report(read_frame(port_of(slot), sector, to))
+    let port = port_of(slot);
+    report(port, READING, read_frame(port, sector, to))
 }
 
 pub extern "C" fn card_write(slot: u32, sector: u32, from: *const u8) -> u32 {
@@ -798,10 +972,20 @@ pub extern "C" fn card_write(slot: u32, sector: u32, from: *const u8) -> u32 {
         // SAFETY: the program gave a sector.
         frame = unsafe { read_volatile(from.cast::<[u8; FRAME]>()) };
     }
-    report(write_frame(port_of(slot), sector, &frame))
+    let port = port_of(slot);
+    report(port, WRITING, write_frame(port, sector, &frame))
 }
 
-/// Cards have done their work when a call returns.
-pub extern "C" fn status(_slot: u32) -> u32 {
-    1
+/// `_card_status`: what the card of a slot is doing.
+pub extern "C" fn status(slot: u32) -> u32 {
+    // SAFETY: the entry of this port.
+    let now = unsafe { read_volatile(pending(port_of(slot))) };
+    if now.frames == 0 { READY } else { now.busy }
+}
+
+/// `_card_wait`: returns when the card is done. The work is, so only its
+/// event is left to tell.
+pub extern "C" fn wait(slot: u32) -> u32 {
+    settle(port_of(slot));
+    READY
 }

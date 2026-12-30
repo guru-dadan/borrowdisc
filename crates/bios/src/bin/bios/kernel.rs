@@ -46,9 +46,9 @@ pub unsafe fn install(a: *mut usize, b: *mut usize, c: *mut usize) {
         0x36 => file_close, 0x41 => format, 0x42 => firstfile, 0x43 => nextfile,
         0x44 => rename, 0x45 => erase,
         0x47 => add_device, 0x48 => remove_device,
-        0x4A => nothing, 0x4B => nothing, 0x4C => nothing, 0x4E => card_write,
+        0x4A => nothing, 0x4B => start_card, 0x4C => nothing, 0x4E => card_write,
         0x4F => card_read, 0x50 => nothing, 0x54 => last_error, 0x55 => file_error,
-        0x58 => nothing, 0x5C => status, 0x5D => status, 0x56 => c_table, 0x57 => b_table,
+        0x58 => nothing, 0x5C => status, 0x5D => card_wait, 0x56 => c_table, 0x57 => b_table,
         0x12 => init_pad, 0x13 => start_pad, 0x14 => stop_pad,
         0x15 => pad_init, 0x16 => buttons, 0x40 => change_folder,
     );
@@ -64,7 +64,8 @@ pub unsafe fn install(a: *mut usize, b: *mut usize, c: *mut usize) {
 use cache::__flush_cache as flush_cache;
 use card::{
     card_read, card_write, close as file_close, erase, file_error, firstfile, format, info,
-    last_error, load_card, lseek, nextfile, open as file_open, read, rename, status, write,
+    last_error, load_card, lseek, nextfile, open as file_open, read, rename, start as start_card,
+    status, wait as card_wait, write,
 };
 use events::{close, deliver, disable, enable, open, test, undeliver, wait};
 use exceptions::{

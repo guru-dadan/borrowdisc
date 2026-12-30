@@ -2,6 +2,7 @@
 //! Sources: <https://psx-spx.consoledev.net/kernelbios/> and
 //! <https://psx-spx.consoledev.net/cpuspecifications/>
 
+use crate::card;
 use crate::pad;
 use core::ptr::{read_volatile, write_volatile};
 
@@ -325,6 +326,9 @@ fn counters() {
 }
 
 fn interrupt() {
+    if pending() & 1 != 0 {
+        card::tick();
+    }
     pad::poll();
     for priority in 0..4 {
         // SAFETY: the chains hold elements given to `enqueue`: the next one,

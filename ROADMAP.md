@@ -140,7 +140,7 @@ Nanti, setelah netplay dua pemain lancar di dua PC (bukan syarat selesainya fase
 - [ ] Huruf bawaan untuk game
 - [x] Uji banding dengan program uji sendiri
 - [ ] Uji game satu per satu dan catat daftar kompatibilitas
-- [ ] Simpan ke memory card dari dalam game
+- [x] Simpan ke memory card dari dalam game (baru dicoba dengan Crash Bandicoot: Warped)
 - [x] Tukar disc dengan disc cheat
 
 **Selesai kalau:** game yang diuji bisa dimainkan tanpa file tambahan.

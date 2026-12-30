@@ -104,6 +104,8 @@ calls! {
     bu_init = "0xA0" "0x70" () -> ();
     card_info = "0xA0" "0xAB" (slot: u32) -> u32;
     card_load = "0xA0" "0xAC" (slot: u32) -> u32;
+    new_card = "0xB0" "0x50" () -> u32;
+    card_status = "0xB0" "0x5C" (slot: u32) -> u32;
     putchar = "0xB0" "0x3D" (letter: u32) -> ();
     puts = "0xB0" "0x3F" (text: *const u8) -> ();
 }

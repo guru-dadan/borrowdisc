@@ -2,7 +2,7 @@
 # own with another target; build it with build.sh.
 [package]
 name = "borrowbios"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false
