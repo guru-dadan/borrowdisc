@@ -2,7 +2,13 @@
 resolver = "3"
 # What a plain `cargo run` starts. Use `--workspace` to build or test everything.
 default-members = ["crates/gui"]
-members = ["crates/core", "crates/cli", "crates/data", "crates/gui"]
+members = [
+    "crates/core",
+    "crates/cli",
+    "crates/data",
+    "crates/netplay",
+    "crates/gui",
+]
 # Built for the PS1 by its own script.
 exclude = ["crates/bios"]
 

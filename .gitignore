@@ -17,6 +17,8 @@
 *.sav
 # Our own replacement BIOS, built from crates/bios.
 !/assets/borrowbios.bin
+# Our own font, drawn by crates/bios/make-font.js.
+!/crates/bios/font/*.bin
 
 # Local environment and editors
 *.env

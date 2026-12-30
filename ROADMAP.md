@@ -113,16 +113,16 @@ Debugger sederhana (disassembler, step, breakpoint) sebaiknya sudah dibuat sejak
 
 - [ ] Sambungkan dua PC di LAN (tuan rumah dan tamu)
 - [x] Cek kesamaan versi, BIOS, dan disc sebelum mulai
-- [x] Jalankan serempak: input pemain 1 dan 2 dengan jeda input yang bisa diatur
+- [x] Jalankan serempak: input semua pemain dengan jeda input yang bisa diatur
 - [x] Samakan memory card dari tuan rumah, tanpa menimpa kartu milik tamu
 - [x] Tamu yang tidak punya disc menerimanya dari tuan rumah, hanya disimpan di memori
 - [x] Buka tutup dan ganti disc ikut tersinkron (dikendalikan tuan rumah)
-- [x] Deteksi kalau kedua emulator mulai berbeda (desync)
-- [ ] Multitap: sampai 8 controller untuk game yang mendukungnya, juga untuk main bareng di satu PC
-- [ ] Netplay lebih dari satu tamu (sampai 7): tuan rumah mengumpulkan input semua pemain lalu membagikannya
-- [ ] Tuan rumah memilih siapa yang memegang controller dan siapa yang menonton, juga saat game berjalan; penonton tidak menahan pemain
-- [ ] Tuan rumah boleh hanya menjadi tuan rumah, tanpa ikut main
-- [ ] Pisahkan kode netplay menjadi crate sendiri, supaya bisa dipakai aplikasi lain
+- [x] Deteksi kalau emulator mulai berbeda (desync)
+- [ ] Multitap: sampai 8 controller untuk game yang mendukungnya, juga untuk main bareng di satu PC (sudah dibuat, belum dicoba dengan game multitap)
+- [x] Netplay lebih dari satu tamu (sampai 7): tuan rumah mengumpulkan input semua pemain lalu membagikannya
+- [x] Tuan rumah memilih siapa yang memegang controller dan siapa yang menonton, juga saat game berjalan; penonton tidak menahan pemain
+- [x] Tuan rumah boleh hanya menjadi tuan rumah, tanpa ikut main
+- [x] Pisahkan kode netplay menjadi crate sendiri, supaya bisa dipakai aplikasi lain
 - [ ] Netplay multiplatform: perangkat dengan sistem berbeda bisa bermain bersama
 
 ## Fase 10: Kernel bawaan

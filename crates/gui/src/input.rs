@@ -1,4 +1,4 @@
-//! The keyboard and the gamepads as the controller in port 1.
+//! The keyboard and the gamepads as the controllers.
 
 use eframe::egui::{self, Key};
 use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Repeat};
@@ -7,24 +7,7 @@ use gilrs::{Axis, Button, EventType, Gamepad, GamepadId, Gilrs};
 use crate::bindings::{ACTIONS, ANALOG, PORTS, PadButton, Ports, RESERVED_KEYS};
 
 /// What the player is doing right now.
-#[derive(Clone, Copy)]
-pub struct State {
-    pub buttons: u16,
-    /// Right x and y, then left x and y, as the controller sends them.
-    pub sticks: [u8; 4],
-    /// The Analog button was pressed.
-    pub analog: bool,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            buttons: 0,
-            sticks: [0x80; 4],
-            analog: false,
-        }
-    }
-}
+pub use borrowdisc_netplay::State;
 
 /// An action waiting to be given a key or a gamepad button.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -57,7 +40,7 @@ impl Input {
             capture: None,
             gilrs: Gilrs::new().ok(),
             pads: [None; PORTS],
-            rumble: [None, None],
+            rumble: std::array::from_fn(|_| None),
             news: Vec::new(),
         }
     }
@@ -113,14 +96,15 @@ impl Input {
         self.gamepad(port).map(|pad| pad.name().to_owned())
     }
 
-    /// Gives each controller the gamepad of the other.
-    pub fn swap_gamepads(&mut self) {
-        self.rumble = [None, None];
-        self.pads.swap(0, 1);
+    /// Gives each of two controllers the gamepad of the other.
+    pub fn swap_gamepads(&mut self, one: usize, other: usize) {
+        self.rumble[one] = None;
+        self.rumble[other] = None;
+        self.pads.swap(one, other);
     }
 
-    /// The first controller is always plugged in, the second one once it has
-    /// a gamepad or a key.
+    /// The first controller is always plugged in, the others once they have a
+    /// gamepad or a key.
     fn plugged(&self, port: usize) -> bool {
         port == 0
             || self.gamepad(port).is_some()

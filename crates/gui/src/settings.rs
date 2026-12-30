@@ -8,7 +8,7 @@ use eframe::egui::{self, RichText, Ui, vec2};
 
 use crate::controls::Controls;
 use crate::input::Input;
-use crate::netplay::{DELAYS, PORT};
+use crate::netplay::{DELAYS, Member, PORT};
 use crate::netplay_app::Request;
 use crate::prefs::{Prefs, STATE_SLOTS};
 use crate::{theme, update};
@@ -43,6 +43,8 @@ pub struct About {
     /// What the netplay session is doing, if there is one.
     pub netplay: Option<String>,
     pub netplay_ended: Option<String>,
+    /// The host: everyone in the netplay game.
+    pub netplay_members: Vec<Member>,
     /// The address of this computer, while there is a session.
     pub address: Option<IpAddr>,
     pub covers: Option<String>,
@@ -59,6 +61,8 @@ pub struct Changes {
     pub rescan: bool,
     pub check_update: bool,
     pub netplay: Option<Request>,
+    /// The host gave a member a controller, or had them watch.
+    pub netplay_seat: Option<(u32, Option<usize>)>,
     pub covers: bool,
 }
 
@@ -104,7 +108,10 @@ impl Settings {
                         ui.spacing_mut().item_spacing.y = 10.0;
                         match self.category {
                             Category::Controls => {
-                                changes.controls = self.controls.show(ui, input);
+                                let before = prefs.multitap;
+                                changes.controls =
+                                    self.controls.show(ui, input, &mut prefs.multitap);
+                                changes.prefs |= prefs.multitap != before;
                             }
                             Category::Video => changes.prefs = video(ui, prefs),
                             Category::Audio => changes.prefs = audio(ui, prefs),
@@ -169,11 +176,12 @@ fn netplay_page(ui: &mut Ui, prefs: &mut Prefs, about: &About, changes: &mut Cha
     title(ui, "Netplay");
     ui.label(
         RichText::new(
-            "Two computers on one network, with the same BorrowDisc and BIOS. Each \
-             player uses their own Controller 1. The guest is player 2 and plays \
-             with the host's memory cards. A guest without the host's disc gets it \
-             for as long as they play; it is kept in memory and never saved. Share \
-             only games you may. The host opens and closes the lid for both.",
+            "A host and up to seven guests on one network, with the same BorrowDisc \
+             and BIOS. Each player uses their own Controller 1, and all play with \
+             the host's memory cards. A guest without the host's disc gets it for \
+             as long as they play; it is kept in memory and never saved. Share only \
+             games you may. The host opens and closes the lid for all, and chooses \
+             who holds a controller and who watches.",
         )
         .color(theme::MUTED),
     );
@@ -184,6 +192,9 @@ fn netplay_page(ui: &mut Ui, prefs: &mut Prefs, about: &About, changes: &mut Cha
         }
         if ui.button("Leave").clicked() {
             changes.netplay = Some(Request::Leave);
+        }
+        if !about.netplay_members.is_empty() {
+            members(ui, prefs.multitap, about, changes);
         }
         return;
     }
@@ -213,6 +224,36 @@ fn netplay_page(ui: &mut Ui, prefs: &mut Prefs, about: &About, changes: &mut Cha
     // Saved once typed or dragged, not at every step.
     let busy = field.has_focus() || ui.input(|input| input.pointer.any_down());
     changes.prefs = *prefs != before && !busy || field.lost_focus() || changes.netplay.is_some();
+}
+
+/// The host: who holds which controller.
+fn members(ui: &mut Ui, taps: [bool; 2], about: &About, changes: &mut Changes) {
+    ui.separator();
+    let players: usize = taps.iter().map(|&tap| if tap { 4 } else { 1 }).sum();
+    for member in &about.netplay_members {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(&member.name);
+            for seat in 0..players {
+                let label = format!("P{}", seat + 1);
+                if ui
+                    .selectable_label(member.seat == Some(seat), label)
+                    .clicked()
+                {
+                    changes.netplay_seat = Some((member.id, Some(seat)));
+                }
+            }
+            if ui
+                .selectable_label(member.seat.is_none(), "Watching")
+                .clicked()
+            {
+                changes.netplay_seat = Some((member.id, None));
+            }
+        });
+    }
+    ui.label(
+        RichText::new("For more than two players, turn on a multitap under Controls.")
+            .color(theme::MUTED),
+    );
 }
 
 fn system(ui: &mut Ui, prefs: &mut Prefs, about: &About, changes: &mut Changes) {

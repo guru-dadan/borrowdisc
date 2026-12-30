@@ -529,12 +529,20 @@ version = "0.4.0"
 dependencies = [
  "borrowdisc-core",
  "borrowdisc-data",
+ "borrowdisc-netplay",
  "cpal",
  "eframe",
  "gilrs",
  "png",
  "rfd",
  "winresource",
+]
+
+[[package]]
+name = "borrowdisc-netplay"
+version = "0.4.0"
+dependencies = [
+ "borrowdisc-core",
 ]
 
 [[package]]

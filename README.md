@@ -47,15 +47,22 @@ or another program is holding is waited for, for up to a minute.
 
 ## Netplay
 
-Two computers on one local network can play together. Both need the same
-version of BorrowDisc and the same BIOS. On one, open **Settings**, **Netplay** and click **Host a game**; on the other, type
-the address shown there and click **Join**. The guest is player 2 and plays
-with the host's memory cards; the guest's own cards are not changed. A guest
-without the host's disc is sent it, which can take a while; it is kept in
-memory only and is gone when they stop. Windows may ask whether to allow the
-host on your network. While playing, the host opens and closes the lid and changes the disc for
-both, and the guest's lid follows; a disc the guest does not have is sent
-first, and the game waits for it. Loading a state is locked.
+A host and up to seven guests on one local network can play together. All need
+the same version of BorrowDisc and the same BIOS. On one, open **Settings**,
+**Netplay** and click **Host a game**; on the others, type the address shown
+there and click **Join**. Guests may also join while the game runs. Everyone
+plays with their own controller 1 and the host's memory cards; a guest's own
+cards are not changed. A guest without the host's disc is sent it, which can
+take a while; it is kept in memory only and is gone when they stop. Windows may
+ask whether to allow the host on your network. While playing, the host opens
+and closes the lid and changes the disc for all; a disc a guest does not have
+is sent first, and the players wait for it. Loading a state is locked.
+
+The host's list of players says who holds which controller and who only
+watches, and can be changed at any time, the host's own place included. The
+first guest is player 2; for more than two players, turn on a multitap under
+**Controls**, and use a game that supports one. The game waits for those who
+hold a controller, never for those who watch.
 
 That copy is still a copy: keeping it in memory does not make sharing a game
 legal. Play over netplay only with games you have the right to share, and
@@ -105,7 +112,9 @@ BorrowDisc.
 
 The console has two controller ports, each with a DualShock. The first
 gamepad found is controller 1, the second one controller 2. The keyboard
-starts as controller 1; the table shows its defaults.
+starts as controller 1; the table shows its defaults. **Multitap** under
+**Settings**, **Controls** puts one in a port, for up to eight controllers in
+games that support it.
 
 | Controller | Key | Gamepad |
 |---|---|---|

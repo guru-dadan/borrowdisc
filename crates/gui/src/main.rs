@@ -15,8 +15,8 @@ mod gdb;
 mod input;
 mod journal;
 mod memory;
-mod netplay;
 mod netplay_app;
+use borrowdisc_netplay as netplay;
 mod prefs;
 mod rewinder;
 mod scanner;
@@ -290,8 +290,15 @@ impl App {
         self.error = None;
     }
 
+    fn set_multitaps(&self, system: &mut System) {
+        for (port, &tap) in self.prefs.multitap.iter().enumerate() {
+            system.bus.sio.set_multitap(port, tap);
+        }
+    }
+
     /// Plugs in the controller and the memory cards.
     fn plug_in(&mut self, system: &mut System) {
+        self.set_multitaps(system);
         system.bus.sio.set_pad(0, Some(0));
         let Some(data) = &self.library.data else {
             return;
@@ -815,6 +822,11 @@ impl App {
             bios: data.and_then(|data| data.setting("bios").ok().flatten()),
             updating: self.updater.busy(),
             netplay: self.netplay.session.as_ref().map(netplay::Session::status),
+            netplay_members: self
+                .netplay
+                .session
+                .as_ref()
+                .map_or_else(Vec::new, netplay::Session::members),
             netplay_ended: self.netplay.ended.clone(),
             address: self.netplay.address,
             covers: self.covers.status.clone(),
@@ -842,6 +854,11 @@ impl App {
                 Ok(()) => self.library = Library::scan(),
                 Err(error) => self.notify(&format!("Cannot save the settings: {error}")),
             }
+        }
+        if let Some((id, seat)) = changes.netplay_seat
+            && let Some(session) = &mut self.netplay.session
+        {
+            session.set_seat(id, seat);
         }
         if let Some(request) = changes.netplay {
             self.netplay_request(request);
@@ -1310,9 +1327,6 @@ impl eframe::App for App {
             self.netplay_frames(ctx);
             return;
         }
-        if self.netplay.session.as_ref().is_some_and(|s| s.holding()) {
-            return;
-        }
         if self.rewinding(ctx) {
             return;
         }
@@ -1327,6 +1341,10 @@ impl eframe::App for App {
             let states = self.input.read(ctx);
             if let Some(system) = &mut self.system {
                 let sio = &mut system.bus.sio;
+                // May have been changed in the settings while running.
+                for (port, &tap) in self.prefs.multitap.iter().enumerate() {
+                    sio.set_multitap(port, tap);
+                }
                 for (port, state) in states.iter().enumerate() {
                     sio.set_pad(port, state.as_ref().map(|state| state.buttons));
                     if let Some(state) = state {

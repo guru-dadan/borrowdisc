@@ -1,5 +1,5 @@
 //! Netplay in the window: starting and ending a session, and running the
-//! console in step with the other player's.
+//! console in step with the others'.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -8,17 +8,19 @@ use std::time::{Duration, Instant};
 use borrowdisc_core::cdrom::DriveState;
 use borrowdisc_core::disc::Disc as Image;
 use borrowdisc_core::sio::MemCard;
-use borrowdisc_data::open_disc;
+use borrowdisc_data::{DataDir, open_disc};
 use eframe::egui;
 
 use crate::audio::Audio;
 use crate::deck::{Disc, Phase};
 use crate::input::State;
-use crate::netplay::{self, Event, Identity, Lid, Session, Start, Turn};
+use crate::netplay::{self, Event, Identity, Lid, Session, Start};
 use crate::{Action, App, CATCH_UP, Page, bindings, boot, update};
 
-/// How often to look for the other player's input while waiting for it.
+/// How often to look for the others while waiting for them.
 const WAIT: Duration = Duration::from_millis(2);
+/// A console with more frames than this waiting to be run is behind.
+const BEHIND: usize = 3;
 
 /// What a guest's deck shows for a disc that is not its own.
 fn host_disc_label() -> Disc {
@@ -59,7 +61,7 @@ impl App {
         self.netplay
             .session
             .as_ref()
-            .is_some_and(|session| session.host && session.running())
+            .is_some_and(|session| session.is_host() && session.running())
     }
 
     /// Whether an action would take one console away from the other.
@@ -69,12 +71,10 @@ impl App {
         };
         match action {
             Action::Boot | Action::StartOver | Action::LoadState => true,
-            // The host's alone, and not while a disc is on its way.
-            Action::ToggleLid | Action::Insert(_) => {
-                !(session.host && session.running()) || session.sending()
-            }
+            // The host's alone.
+            Action::ToggleLid | Action::Insert(_) => !(session.is_host() && session.running()),
             // The guest's state slots are not for the host's game.
-            Action::SaveState => !session.host,
+            Action::SaveState => !session.is_host(),
             _ => false,
         }
     }
@@ -131,8 +131,16 @@ impl App {
 
     /// Looks after the session, whatever page is shown.
     pub fn netplay_poll(&mut self, ctx: &egui::Context) {
+        if let Some(session) = &mut self.netplay.session {
+            session.set_taps(self.prefs.multitap);
+        }
         while let Some(event) = self.netplay.session.as_mut().and_then(Session::poll) {
             self.netplay_event(event);
+        }
+        if (self.netplay.session.as_ref()).is_some_and(Session::guest_waiting)
+            && let Err(message) = self.send_game()
+        {
+            self.end_netplay(&message);
         }
         if self.netplay.session.is_some() {
             ctx.request_repaint_after(Duration::from_millis(50));
@@ -141,23 +149,15 @@ impl App {
 
     fn netplay_event(&mut self, event: Event) {
         match event {
-            Event::Wanted => self.send_disc(),
-            Event::Joined => {
-                if let Err(message) = self.send_game() {
+            // The game is sent once the lid allows.
+            Event::Joined => {}
+            Event::Left(reason) => self.notify(&reason),
+            Event::Begin(start) => {
+                if let Err(message) = self.receive_game(&start) {
                     self.end_netplay(&message);
                 }
             }
-            Event::Begin(start) => match self.receive_game(&start) {
-                Ok(()) => {
-                    if let Some(session) = &mut self.netplay.session {
-                        session.ready();
-                    }
-                    self.netplay_began();
-                }
-                Err(message) => self.end_netplay(&message),
-            },
-            Event::Running => self.netplay_began(),
-            Event::Receiving => self.notify("Receiving the disc: the game waits."),
+            Event::Receiving => self.notify("Receiving the disc."),
             Event::Ended(reason) => self.end_netplay(&reason),
         }
     }
@@ -168,26 +168,27 @@ impl App {
         self.notify("Netplay started.");
     }
 
-    /// The host: sends the image of the disc in the tray.
-    fn send_disc(&mut self) {
-        let file = self.deck.disc.as_ref().and_then(|disc| disc.file.as_ref());
-        let (Some(file), Some(data)) = (file, &self.library.data) else {
-            return self.end_netplay("There is no disc to send.");
-        };
-        // Opened again on the sending thread, and read there.
-        let path = data.games_dir().join(file);
-        if let Some(session) = &mut self.netplay.session {
-            session.send_disc(move || open_disc(&path));
-        }
+    /// Gives the image of a disc, on the thread that sends it.
+    fn disc_sender(
+        &self,
+        file: Option<String>,
+    ) -> impl Fn() -> Result<Image, String> + Send + Sync + 'static {
+        let games = self.library.data.as_ref().map(DataDir::games_dir);
+        let path = file.zip(games).map(|(file, games)| games.join(file));
+        move || open_disc(path.as_ref().ok_or("There is no disc to send.")?)
     }
 
-    /// The host: switches the console on if need be, and sends it.
+    /// The host: switches the console on if need be, and sends it to those
+    /// who wait.
     fn send_game(&mut self) -> Result<(), String> {
         if self.system.is_none() {
             let effect = self.deck.power_on();
             self.follow(effect);
         }
-        self.lid_must_be_closed()?;
+        // Not while the lid is open here: the guest is sent it closed.
+        if self.deck.lid_open || self.lid_must_be_closed().is_err() {
+            return Ok(());
+        }
         self.save_cards(Duration::ZERO);
         let system = self
             .system
@@ -201,37 +202,55 @@ impl App {
                 card.map(|card| card.image().to_vec())
             }),
         };
+        let file = self.deck.disc.as_ref().and_then(|disc| disc.file.clone());
+        let open = self.disc_sender(file);
+        let mut first = false;
         if let Some(session) = &mut self.netplay.session {
-            session.start(&start);
+            first = !session.running();
+            session.start(&start, open);
         }
-        // Loaded here too, so that both begin from exactly the same.
-        self.load_game(&start)
+        // Loaded here too, so that all go on from exactly the same.
+        self.load_game(&start)?;
+        if first {
+            self.netplay_began();
+        } else {
+            self.notify("A player joined.");
+        }
+        Ok(())
     }
 
-    /// The guest: a console of its own, made into the host's.
+    /// The guest: a console of its own, made into the host's. Sent again
+    /// whenever another player joins.
     fn receive_game(&mut self, start: &Start) -> Result<(), String> {
-        let bios = match &self.library.bios {
-            Some(Ok(bios)) => bios.clone(),
-            _ => return Err("There is no BIOS.".to_owned()),
-        };
-        // What the guest's own game saved goes to disk first.
-        self.power_off();
-        self.netplay.borrowed = true;
-        self.system = Some(boot(&bios)?);
-        self.debugger.reset();
-        // The console also runs without sound.
-        match Audio::open() {
-            Ok(audio) => self.audio = Some(audio),
-            Err(message) => self.error = Some(format!("No sound: {message}")),
+        let first = !self.netplay.borrowed;
+        if first {
+            let bios = match &self.library.bios {
+                Some(Ok(bios)) => bios.clone(),
+                _ => return Err("There is no BIOS.".to_owned()),
+            };
+            // What the guest's own game saved goes to disk first.
+            self.power_off();
+            self.netplay.borrowed = true;
+            self.system = Some(boot(&bios)?);
+            self.debugger.reset();
+            // The console also runs without sound.
+            match Audio::open() {
+                Ok(audio) => self.audio = Some(audio),
+                Err(message) => self.error = Some(format!("No sound: {message}")),
+            }
         }
-        self.load_game(start)
+        self.load_game(start)?;
+        if first {
+            self.netplay_began();
+        }
+        Ok(())
     }
 
     fn load_game(&mut self, start: &Start) -> Result<(), String> {
-        let guest = self.netplay.session.as_ref().is_some_and(|s| !s.host);
-        if guest {
+        if (self.netplay.session.as_ref()).is_some_and(|session| !session.is_host()) {
             // Put back when the session ends.
-            self.netplay.own_disc = Some(self.deck.disc.clone());
+            let own = self.netplay.own_disc.get_or_insert(self.deck.disc.clone());
+            self.deck.disc = own.clone();
         }
         let image = match self.netplay.session.as_ref().and_then(Session::host_disc) {
             Some(image) => {
@@ -255,7 +274,7 @@ impl App {
         Ok(())
     }
 
-    /// The host closed its lid: the other console closes with this one, on a
+    /// The host closed its lid: the other consoles close with this one, on a
     /// later frame.
     pub fn netplay_close_lid(&mut self) {
         let mut image = match self.image() {
@@ -267,17 +286,14 @@ impl App {
         };
         let disc = netplay::disc_identity(image.as_mut());
         let file = self.deck.disc.as_ref().and_then(|disc| disc.file.clone());
-        let path = match (file, &self.library.data) {
-            (Some(file), Some(data)) if disc != 0 => {
-                self.netplay.files.insert(disc, file.clone());
-                Some(data.games_dir().join(file))
-            }
-            _ => None,
-        };
+        if let Some(file) = &file
+            && disc != 0
+        {
+            self.netplay.files.insert(disc, file.clone());
+        }
+        let open = self.disc_sender(file);
         if let Some(session) = &mut self.netplay.session {
-            session.close_lid(disc, move || {
-                open_disc(&path.ok_or("There is no disc to send.")?)
-            });
+            session.close_lid(disc, open);
         }
     }
 
@@ -289,7 +305,7 @@ impl App {
         if disc == 0 {
             return Ok(None);
         }
-        let file = if session.host {
+        let file = if session.is_host() {
             self.netplay.files.get(&disc).cloned()
         } else if let Some(image) = session.disc(disc) {
             return Ok(Some(image));
@@ -312,7 +328,7 @@ impl App {
                 Err(message) => return self.end_netplay(&message),
             },
         };
-        let guest = self.netplay.session.as_ref().is_some_and(|s| !s.host);
+        let guest = self.netplay.session.as_ref().is_some_and(|s| !s.is_host());
         // The host's deck moved when it was clicked.
         if guest {
             self.deck.lid_open = lid == Lid::Open;
@@ -358,10 +374,13 @@ impl App {
         self.notify(reason);
     }
 
-    /// The frames that are due, as far as the other player's input allows.
+    /// The frames that are due, as far as the others' input allows.
     pub fn netplay_frames(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
-        if now < self.next_frame && !self.sound_low() {
+        let behind = |netplay: &Netplay| {
+            (netplay.session.as_ref()).is_some_and(|session| session.backlog() > BEHIND)
+        };
+        if now < self.next_frame && !self.sound_low() && !behind(&self.netplay) {
             ctx.request_repaint_after(self.next_frame.saturating_duration_since(now));
             return;
         }
@@ -376,39 +395,36 @@ impl App {
         for _ in 0..CATCH_UP {
             let turn = self.netplay.session.as_mut().and_then(|s| s.turn(local));
             local.analog = false;
-            let Some(Turn { inputs, lid }) = turn else {
+            let Some(turn) = turn else {
                 waiting = true;
                 break;
             };
-            if let Some(lid) = lid {
+            if let Some(lid) = turn.lid {
                 self.netplay_lid(lid);
             }
             let Some(system) = &mut self.system else {
                 break;
             };
-            netplay::apply(system, &inputs);
+            netplay::apply(system, &turn);
             let start = Instant::now();
             let length = self.emulate_frame();
             self.watch_speed(start, length);
             ran = true;
-            let event = match (&mut self.netplay.session, &self.system) {
-                (Some(session), Some(system)) => session.ran(system),
-                _ => None,
-            };
-            if let Some(event) = event {
-                self.netplay_event(event);
-                break;
+            if let (Some(session), Some(system)) = (&mut self.netplay.session, &self.system) {
+                session.ran(system);
             }
             let done = Instant::now();
             let earliest = now.checked_sub(length).unwrap_or(now);
             self.next_frame = (self.next_frame + length).clamp(earliest, done + length);
-            if done < self.next_frame && !self.sound_low() {
+            if done < self.next_frame && !self.sound_low() && !behind(&self.netplay) {
                 break;
             }
         }
         if ran {
             if let (Some(system), Some(session)) = (&self.system, &self.netplay.session) {
-                let motors = system.bus.sio.motors(session.port());
+                let motors = session
+                    .seat()
+                    .map_or([0; 2], |seat| system.bus.sio.motors(seat));
                 self.input.rumble(0, motors);
                 for port in 1..bindings::PORTS {
                     self.input.rumble(port, [0; 2]);

@@ -79,6 +79,11 @@ pub(super) struct Transfer {
 }
 
 impl Transfer {
+    /// Whether the next byte is the one that asks a multitap for all four.
+    pub fn at_request(&self) -> bool {
+        self.step == 1
+    }
+
     /// Returns the reply to `byte` and whether the controller expects another.
     pub fn exchange(&mut self, pad: &mut Pad, byte: u8) -> (u8, bool) {
         let step = self.step;

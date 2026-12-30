@@ -6,7 +6,7 @@ use eframe::egui::{
     vec2,
 };
 
-use crate::bindings::{ACTIONS, ANALOG, Bindings, PORTS, Ports};
+use crate::bindings::{ACTIONS, ANALOG, Bindings, Ports};
 use crate::input::{Capture, Input, State};
 use crate::theme;
 
@@ -91,8 +91,9 @@ const PARTS: [(usize, f32, f32, f32, f32, Face); 17] = [
 ];
 
 impl Controls {
-    /// Draws the controls. Returns whether the bindings changed.
-    pub fn show(&mut self, ui: &mut Ui, input: &mut Input) -> bool {
+    /// Draws the controls, with the multitap of each port. Returns whether the
+    /// bindings changed.
+    pub fn show(&mut self, ui: &mut Ui, input: &mut Input, taps: &mut [bool; 2]) -> bool {
         let changed = input.finish_capture(ui.ctx());
         if let Some(capture) = input.capture {
             // The drawing follows the button being waited for.
@@ -101,14 +102,27 @@ impl Controls {
         // Gamepads do not wake the window up by themselves.
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(30));
-        self.page(ui, input) | changed
+        self.page(ui, input, taps) | changed
     }
 
-    fn page(&mut self, ui: &mut Ui, input: &mut Input) -> bool {
+    fn page(&mut self, ui: &mut Ui, input: &mut Input, taps: &mut [bool; 2]) -> bool {
         let mut changed = false;
-        let wide = ui.available_width() >= LAYOUT.x * SCALE + LIST_WIDTH;
         ui.horizontal(|ui| {
-            for port in 0..PORTS {
+            ui.label("Multitap");
+            for (port, tap) in taps.iter_mut().enumerate() {
+                let label = format!("Port {}", port + 1);
+                if ui.selectable_label(*tap, label).clicked() {
+                    *tap = !*tap;
+                    input.capture = None;
+                }
+            }
+        });
+        // A multitap makes a port take four controllers instead of one.
+        let players = taps.iter().map(|&tap| if tap { 4 } else { 1 }).sum();
+        self.port = self.port.min(players - 1);
+        let wide = ui.available_width() >= LAYOUT.x * SCALE + LIST_WIDTH;
+        ui.horizontal_wrapped(|ui| {
+            for port in 0..players {
                 let label = format!("Controller {}", port + 1);
                 if ui.selectable_label(self.port == port, label).clicked() {
                     self.port = port;
@@ -122,9 +136,11 @@ impl Controls {
                 Some(name) => format!("Gamepad: {name}"),
                 None => "No gamepad. Press a button on one to wake it.".to_owned(),
             });
-            let both = (0..PORTS).any(|port| input.gamepad_name(port).is_some());
-            if both && ui.button("Swap gamepads").clicked() {
-                input.swap_gamepads();
+            let next = (self.port + 1) % players;
+            let any = input.gamepad_name(self.port).is_some() || input.gamepad_name(next).is_some();
+            let label = format!("Swap gamepads with controller {}", next + 1);
+            if any && ui.button(label).clicked() {
+                input.swap_gamepads(self.port, next);
             }
         });
         let state = input.state(ui.ctx(), self.port);

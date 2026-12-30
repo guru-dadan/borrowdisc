@@ -152,3 +152,56 @@ fn the_motors_follow_the_mapping() {
     pad_command(&mut sio, 0x42, &[0, 0]);
     assert_eq!(sio.motors(0), [0, 0]);
 }
+
+#[test]
+fn a_multitap_adds_three_controllers_to_its_port() {
+    let mut sio = Sio::default();
+    assert_eq!(sio.players(), 2);
+    sio.set_multitap(0, true);
+    assert_eq!(sio.players(), 5);
+    sio.set_pad(1, Some(button::CROSS));
+    // The player after the four of the first port is in the second.
+    sio.set_pad(4, Some(button::START));
+    let (second, _) = talk(&mut sio, 0, &[0x02, 0x42, 0, 0, 0]);
+    assert_eq!(second, [0xFF, 0x41, 0x5A, 0xFF, 0xBF]);
+    let (other, _) = talk(&mut sio, 1, &[0x01, 0x42, 0, 0, 0]);
+    assert_eq!(other, [0xFF, 0x41, 0x5A, 0xF7, 0xFF]);
+    // Nothing is in the third slot.
+    let (third, acknowledged) = talk(&mut sio, 0, &[0x03, 0x42, 0]);
+    assert_eq!((third, acknowledged), (vec![0xFF; 3], 0));
+    sio.set_multitap(0, false);
+    assert_eq!(sio.players(), 2);
+    let (gone, _) = talk(&mut sio, 0, &[0x02, 0x42, 0]);
+    assert_eq!(gone, [0xFF; 3]);
+}
+
+#[test]
+fn a_multitap_answers_for_all_four_when_the_read_before_asked() {
+    let mut sio = Sio::default();
+    sio.set_multitap(0, true);
+    sio.set_pad(0, Some(button::START));
+    sio.set_pad(2, Some(button::CROSS));
+    // The request does not change the answer that carries it.
+    let (first, _) = talk(&mut sio, 0, &[0x01, 0x42, 1, 0, 0]);
+    assert_eq!(first, [0xFF, 0x41, 0x5A, 0xF7, 0xFF]);
+
+    let mut bytes = vec![0x01, 0x42, 0];
+    bytes.resize(35, 0);
+    let (long, acknowledged) = talk(&mut sio, 0, &bytes);
+    assert_eq!(long[..3], [0xFF, 0x80, 0x5A]);
+    assert_eq!(
+        long[3..11],
+        [0x41, 0x5A, 0xF7, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]
+    );
+    assert_eq!(long[11..19], [0xFF; 8]);
+    assert_eq!(
+        long[19..27],
+        [0x41, 0x5A, 0xFF, 0xBF, 0xFF, 0xFF, 0xFF, 0xFF]
+    );
+    assert_eq!(long[27..], [0xFF; 8]);
+    assert_eq!(acknowledged, 34);
+
+    // Without asking again, the first controller answers alone.
+    let (short, _) = talk(&mut sio, 0, &[0x01, 0x42, 0, 0, 0]);
+    assert_eq!(short, [0xFF, 0x41, 0x5A, 0xF7, 0xFF]);
+}

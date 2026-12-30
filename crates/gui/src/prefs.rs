@@ -18,6 +18,8 @@ pub struct Prefs {
     pub muted: bool,
     /// Whether a memory card is in each slot.
     pub cards: [bool; 2],
+    /// Whether a multitap is in each controller port.
+    pub multitap: [bool; 2],
     pub state_slot: u8,
     /// Whether the cheat scanner window is open.
     pub cheat_scanner: bool,
@@ -46,6 +48,7 @@ impl Default for Prefs {
             volume: 100,
             muted: false,
             cards: [true; 2],
+            multitap: [false; 2],
             state_slot: 1,
             cheat_scanner: false,
             memory_manager: false,
@@ -80,6 +83,7 @@ impl Prefs {
             volume: number("volume").map_or(default.volume, |v| v.min(100)),
             muted: yes("muted", default.muted),
             cards: [yes("card1", true), yes("card2", true)],
+            multitap: [yes("multitap1", false), yes("multitap2", false)],
             state_slot: number("state_slot")
                 .filter(|slot| (1..=STATE_SLOTS).contains(slot))
                 .unwrap_or(default.state_slot),
@@ -96,7 +100,7 @@ impl Prefs {
         }
     }
 
-    fn values(&self) -> [(&'static str, String); 16] {
+    fn values(&self) -> [(&'static str, String); 18] {
         let yes = |on: bool| if on { "yes" } else { "no" }.to_owned();
         [
             ("stretch", yes(self.stretch)),
@@ -106,6 +110,8 @@ impl Prefs {
             ("muted", yes(self.muted)),
             ("card1", yes(self.cards[0])),
             ("card2", yes(self.cards[1])),
+            ("multitap1", yes(self.multitap[0])),
+            ("multitap2", yes(self.multitap[1])),
             ("state_slot", self.state_slot.to_string()),
             ("cheat_scanner", yes(self.cheat_scanner)),
             ("memory_manager", yes(self.memory_manager)),

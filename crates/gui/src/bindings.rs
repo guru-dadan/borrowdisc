@@ -8,8 +8,8 @@ use gilrs::Button;
 /// The controller's buttons, then the Analog button.
 pub const COUNT: usize = 17;
 pub const ANALOG: usize = 16;
-/// Controller ports of the console.
-pub const PORTS: usize = 2;
+/// Controllers that can be set up: a multitap in both ports of the console.
+pub const PORTS: usize = borrowdisc_core::sio::PLAYERS;
 
 /// Keys the window uses itself.
 pub const RESERVED_KEYS: [Key; 8] = [
@@ -160,8 +160,8 @@ impl Default for Bindings {
 }
 
 impl Bindings {
-    /// The second controller starts without keys: the first one has them.
-    fn second() -> Self {
+    /// The other controllers start without keys: the first one has them.
+    fn without_keys() -> Self {
         Self {
             keys: [None; COUNT],
             ..Self::default()
@@ -180,13 +180,16 @@ impl Bindings {
     }
 }
 
-/// The bindings of both controller ports.
+/// The bindings of every controller.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ports(pub [Bindings; PORTS]);
 
 impl Default for Ports {
     fn default() -> Self {
-        Self([Bindings::default(), Bindings::second()])
+        Self(std::array::from_fn(|port| match port {
+            0 => Bindings::default(),
+            _ => Bindings::without_keys(),
+        }))
     }
 }
 
@@ -226,8 +229,13 @@ impl Ports {
             };
             let name = name.trim();
             let (port, name) = match name.split_once('.') {
-                Some(("2", name)) => (1, name),
-                Some((_, name)) => (0, name),
+                Some((number, name)) => {
+                    let number = number.parse::<usize>().ok();
+                    let Some(port) = number.filter(|n| (1..=PORTS).contains(n)) else {
+                        continue;
+                    };
+                    (port - 1, name)
+                }
                 None => (0, name),
             };
             let action = ACTIONS.iter().position(|(known, ..)| *known == name);
@@ -259,6 +267,7 @@ mod tests {
         // The same button as the default still counts as chosen.
         ports.0[0].set_pad(5, PadButton::Standard(Button::East));
         ports.set_key(1, 5, Key::Comma);
+        ports.set_key(7, 4, Key::Period);
         assert_eq!(Ports::from_text(&ports.to_text()), ports);
     }
 
