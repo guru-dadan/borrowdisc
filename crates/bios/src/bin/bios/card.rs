@@ -7,7 +7,6 @@
 //! they get ready to wait only after the call has returned. Which events a call
 //! delivers, of the card functions, of the card itself or both, and when, was
 //! seen on SCPH-1001 with `cardtest`.
-//! Not there yet: replacements for broken sectors and `undelete`.
 
 use core::ptr::{read_volatile, write_volatile};
 
@@ -231,6 +230,12 @@ struct Directory([[u8; FRAME]; ENTRIES]);
 static mut FILES: [File; HANDLES] = [CLOSED; HANDLES];
 static mut DIRECTORIES: [Directory; 2] = [Directory([[0; FRAME]; ENTRIES]); 2];
 static mut ERROR: u32 = 0;
+/// The broken sectors of each card: the one in place n has its data in frame
+/// 36 + n. Zero, which is no data sector, stands for none.
+static mut BROKEN: [[u16; BROKEN_SECTORS]; 2] = [[0; BROKEN_SECTORS]; 2];
+const BROKEN_SECTORS: usize = 20;
+const FIRST_LIST: u32 = 16;
+const FIRST_REPLACEMENT: u32 = 36;
 /// Whether the last `firstfile` was on the disc, and that search.
 static mut ON_DISC: u32 = 0;
 static mut DISC_SEARCH: files::Search = files::NO_SEARCH;
@@ -408,7 +413,30 @@ fn load(port: usize) -> Result<(), Fault> {
     for (n, entry) in directory(port).0.iter_mut().enumerate() {
         read_frame(port, 1 + n as u32, entry)?;
     }
+    let mut frame = [0; FRAME];
+    for n in 0..BROKEN_SECTORS {
+        read_frame(port, FIRST_LIST + n as u32, &mut frame)?;
+        // FFFFFFFFh stands for none, and so does anything off the card.
+        let sector = u32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]);
+        let sector = if sector < SECTORS { sector as u16 } else { 0 };
+        // SAFETY: the kernel does one thing at a time with its cards.
+        unsafe { write_volatile(broken(port).wrapping_add(n), sector) }
+    }
     Ok(())
+}
+
+fn broken(port: usize) -> *mut u16 {
+    (&raw mut BROKEN)
+        .cast::<u16>()
+        .wrapping_add((port & 1) * BROKEN_SECTORS)
+}
+
+/// Where the data of a sector of a file really is.
+fn replaced(port: usize, sector: u32) -> u32 {
+    (0..BROKEN_SECTORS)
+        // SAFETY: an index within the list.
+        .find(|&n| u32::from(unsafe { read_volatile(broken(port).wrapping_add(n)) }) == sector)
+        .map_or(sector, |n| FIRST_REPLACEMENT + n as u32)
 }
 
 /// Writes one entry of the directory to the card, with its checksum.
@@ -662,7 +690,7 @@ fn transfer(handle: u32, memory: *mut u8, length: u32, write: bool) -> u32 {
             return fail(IO);
         };
         // Block 0 holds the directory, so that of entry n is block n + 1.
-        let sector = (block as u32 + 1) * FRAMES + at % BLOCK / frame;
+        let sector = replaced(port, (block as u32 + 1) * FRAMES + at % BLOCK / frame);
         // SAFETY: the program gave room for `length` bytes.
         let part = unsafe { &mut *memory.add((n * frame) as usize).cast::<[u8; FRAME]>() };
         let moved = if write {
@@ -869,6 +897,33 @@ pub extern "C" fn erase(path: *const u8) -> u32 {
             // 5xh in use becomes Axh deleted.
             directory(port).0[n][0] ^= FIRST ^ (FREE | 1);
             store(port, n).map_err(|_| IO)?;
+        }
+        Ok(())
+    });
+    if result.is_ok() {
+        told(OF_CARD | OF_FUNCTIONS, DONE);
+    }
+    result.map_err(set_error).is_ok().into()
+}
+
+/// Brings back a file that was deleted and whose blocks are still free.
+pub extern "C" fn undelete(path: *const u8) -> u32 {
+    let result = on_card(path).and_then(|(port, name)| {
+        if find(port, name).is_some() {
+            return Err(EXISTS);
+        }
+        let first = directory(port)
+            .0
+            .iter()
+            .position(|entry| entry[0] == FREE | 1 && name_of(entry) == name)
+            .ok_or(NOT_FOUND)?;
+        for n in chain(port, first) {
+            // Axh deleted becomes 5xh in use again, unless it was taken since.
+            let state = &mut directory(port).0[n][0];
+            if *state & 0xF0 == FREE {
+                *state ^= FIRST ^ (FREE | 1);
+                store(port, n).map_err(|_| IO)?;
+            }
         }
         Ok(())
     });

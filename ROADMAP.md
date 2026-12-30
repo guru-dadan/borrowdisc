@@ -111,22 +111,19 @@ Debugger sederhana (disassembler, step, breakpoint) sebaiknya sudah dibuat sejak
 
 ## Fase 9: Netplay LAN
 
-Tiap PC menjalankan emulatornya sendiri; yang dikirim hanya input. Tidak perlu menunggu Fase 8 selesai. Lewat internet boleh dicoba, dengan latensi sebagai risiko pengguna.
-
-- [ ] Sambungkan dua PC di LAN (tuan rumah dan tamu) (sudah dibuat; baru diuji dengan dua aplikasi di satu PC, belum dua PC)
+- [ ] Sambungkan dua PC di LAN (tuan rumah dan tamu)
 - [x] Cek kesamaan versi, BIOS, dan disc sebelum mulai
 - [x] Jalankan serempak: input pemain 1 dan 2 dengan jeda input yang bisa diatur
 - [x] Samakan memory card dari tuan rumah, tanpa menimpa kartu milik tamu
 - [x] Tamu yang tidak punya disc menerimanya dari tuan rumah, hanya disimpan di memori
 - [x] Buka tutup dan ganti disc ikut tersinkron (dikendalikan tuan rumah)
 - [x] Deteksi kalau kedua emulator mulai berbeda (desync)
-
-Nanti, setelah netplay dua pemain lancar di dua PC (bukan syarat selesainya fase ini):
-
 - [ ] Multitap: sampai 8 controller untuk game yang mendukungnya, juga untuk main bareng di satu PC
-- [ ] Netplay lebih dari satu tamu: tuan rumah mengumpulkan input semua pemain lalu membagikannya
-
-**Selesai kalau:** dua PC di LAN bisa memainkan satu game berdua sampai tamat satu stage tanpa desync.
+- [ ] Netplay lebih dari satu tamu (sampai 7): tuan rumah mengumpulkan input semua pemain lalu membagikannya
+- [ ] Tuan rumah memilih siapa yang memegang controller dan siapa yang menonton, juga saat game berjalan; penonton tidak menahan pemain
+- [ ] Tuan rumah boleh hanya menjadi tuan rumah, tanpa ikut main
+- [ ] Pisahkan kode netplay menjadi crate sendiri, supaya bisa dipakai aplikasi lain
+- [ ] Netplay multiplatform: perangkat dengan sistem berbeda bisa bermain bersama
 
 ## Fase 10: Kernel bawaan
 
@@ -134,10 +131,11 @@ Nanti, setelah netplay dua pemain lancar di dua PC (bukan syarat selesainya fase
 - [x] Fungsi teks, memori, angka, dan acak
 - [x] Exception, interrupt, event, critical section, timer, setjmp
 - [x] Controller, termasuk tambalan controller dari game
-- [ ] Thread dan malloc
+- [x] Thread dan malloc
 - [x] File di disc dan memory card: buka, baca, tulis, hapus, ganti nama, format, daftar file
-- [ ] Fungsi CD-ROM asinkron, pengganti sektor rusak, dan undelete
-- [ ] Huruf bawaan untuk game
+- [x] Fungsi CD-ROM asinkron, pengganti sektor rusak, dan undelete
+- [x] Huruf bawaan untuk game: huruf Latin, angka, dan tanda baca
+- [ ] Huruf bawaan Jepang (kana dan kanji); sementara tampil sebagai kotak
 - [x] Uji banding dengan program uji sendiri
 - [ ] Uji game satu per satu dan catat daftar kompatibilitas
 - [x] Simpan ke memory card dari dalam game (baru dicoba dengan Crash Bandicoot: Warped)

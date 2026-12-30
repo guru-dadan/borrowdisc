@@ -6,6 +6,7 @@ fn main() {
         ("cardtest", "test.ld"),
         ("exectest", "test.ld"),
         ("iotest", "test.ld"),
+        ("systest", "test.ld"),
         ("child", "child.ld"),
     ] {
         println!("cargo:rustc-link-arg-bin={program}=-T{folder}/{script}");

@@ -4,7 +4,9 @@
 use core::ptr::{null, null_mut, read_volatile, write_volatile};
 
 use crate::format::__printf as printf;
-use crate::{cache, card, events, exceptions, exec, files, pad, patches};
+use crate::{
+    cache, card, cdasync, events, exceptions, exec, files, font, memory, pad, patches, threads,
+};
 use patches::{add_device, remove_device};
 
 /// # Safety
@@ -18,7 +20,11 @@ pub unsafe fn install(a: *mut usize, b: *mut usize, c: *mut usize) {
     }
     set!(a,
         0x13 => setjmp, 0x14 => longjmp,
-        0x28 => bzero, 0x39 => init_heap, 0x3F => printf,
+        0x28 => bzero, 0x3F => printf,
+        0x33 => malloc, 0x34 => free, 0x37 => calloc, 0x38 => realloc,
+        0x39 => init_heap, 0x9C => set_conf, 0x9D => get_conf,
+        0x78 => cd_seek, 0x7C => cd_get_status, 0x7E => cd_read, 0x81 => cd_set_mode,
+        0x94 => cd_error,
         0x49 => gpu_command, 0x70 => nothing, 0x72 => nothing,
         0x41 => load_test, 0x42 => load, 0x43 => exec, 0x51 => load_exec,
         0x54 => cd_init, 0x55 => nothing, 0x56 => nothing, 0x71 => cd_init,
@@ -35,6 +41,8 @@ pub unsafe fn install(a: *mut usize, b: *mut usize, c: *mut usize) {
         0x3C => putchar, 0x3E => puts, 0x44 => flush_cache,
     );
     set!(b,
+        0x00 => kernel_alloc, 0x01 => kernel_free,
+        0x0E => open_thread, 0x0F => close_thread, 0x10 => change_thread,
         0x02 => init_timer, 0x03 => get_timer, 0x04 => enable_timer_irq,
         0x05 => disable_timer_irq, 0x06 => restart_timer,
         0x07 => deliver, 0x08 => open, 0x09 => close, 0x0A => wait, 0x0B => test,
@@ -42,9 +50,10 @@ pub unsafe fn install(a: *mut usize, b: *mut usize, c: *mut usize) {
         0x17 => return_from_exception, 0x18 => reset_hook, 0x19 => hook,
         0x20 => undeliver,
         0x3D => putchar, 0x3F => puts,
+        0x51 => font_address, 0x53 => font_offset,
         0x32 => file_open, 0x33 => lseek, 0x34 => read, 0x35 => write,
         0x36 => file_close, 0x41 => format, 0x42 => firstfile, 0x43 => nextfile,
-        0x44 => rename, 0x45 => erase,
+        0x44 => rename, 0x45 => erase, 0x46 => undelete,
         0x47 => add_device, 0x48 => remove_device,
         0x4A => nothing, 0x4B => start_card, 0x4C => nothing, 0x4E => card_write,
         0x4F => card_read, 0x50 => nothing, 0x54 => last_error, 0x55 => file_error,
@@ -65,7 +74,11 @@ use cache::__flush_cache as flush_cache;
 use card::{
     card_read, card_write, close as file_close, erase, file_error, firstfile, format, info,
     last_error, load_card, lseek, nextfile, open as file_open, read, rename, start as start_card,
-    status, wait as card_wait, write,
+    status, undelete, wait as card_wait, write,
+};
+use cdasync::{
+    error_code as cd_error, get_status as cd_get_status, read as cd_read, seek as cd_seek,
+    set_mode as cd_set_mode,
 };
 use events::{close, deliver, disable, enable, open, test, undeliver, wait};
 use exceptions::{
@@ -74,7 +87,12 @@ use exceptions::{
 };
 use exec::{__exec as exec, load, load_exec, load_test};
 use files::{change_folder, first_sector, init as cd_init, read_sector, status as cd_status};
+use font::{address as font_address, offset as font_offset};
+use memory::{calloc, free, init_heap, kernel_alloc, kernel_free, malloc, realloc};
 use pad::{buttons, init as init_pad, simple as pad_init, start as start_pad, stop as stop_pad};
+use threads::{
+    change as change_thread, close as close_thread, get_conf, open as open_thread, set_conf,
+};
 
 /// The three timers, ten halfword registers apart.
 fn timer(number: u32, register: u32) -> *mut u16 {
@@ -171,9 +189,6 @@ extern "C" fn bcmp(a: *const u8, b: *const u8, length: usize) -> i32 {
     }
     0
 }
-
-/// There is no malloc yet to hand the memory out.
-extern "C" fn init_heap(_from: u32, _size: u32) {}
 
 /// Sends one command word to the GPU when it can take one.
 extern "C" fn gpu_command(word: u32) {

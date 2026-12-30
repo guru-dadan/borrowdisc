@@ -106,6 +106,25 @@ calls! {
     card_load = "0xA0" "0xAC" (slot: u32) -> u32;
     new_card = "0xB0" "0x50" () -> u32;
     card_status = "0xB0" "0x5C" (slot: u32) -> u32;
+    malloc = "0xA0" "0x33" (size: u32) -> u32;
+    free = "0xA0" "0x34" (block: u32) -> ();
+    calloc = "0xA0" "0x37" (count: u32, size: u32) -> u32;
+    realloc = "0xA0" "0x38" (block: u32, size: u32) -> u32;
+    init_heap = "0xA0" "0x39" (address: u32, size: u32) -> ();
+    kernel_alloc = "0xB0" "0x00" (size: u32) -> u32;
+    kernel_free = "0xB0" "0x01" (block: u32) -> ();
+    open_thread = "0xB0" "0x0E" (pc: usize, sp: u32, gp: u32) -> u32;
+    close_thread = "0xB0" "0x0F" (thread: u32) -> u32;
+    change_thread = "0xB0" "0x10" (thread: u32) -> u32;
+    get_conf = "0xA0" "0x9D" (events: *mut u32, threads: *mut u32, stack: *mut u32) -> ();
+    cd_async_seek = "0xA0" "0x78" (place: *const u8) -> u32;
+    cd_async_status = "0xA0" "0x7C" (to: *mut u8) -> u32;
+    cd_async_read = "0xA0" "0x7E" (count: u32, to: *mut u8, mode: u32) -> u32;
+    cd_async_mode = "0xA0" "0x81" (mode: u32) -> u32;
+    cd_int5 = "0xA0" "0x94" (first: *mut u8, second: *mut u8) -> ();
+    undelete = "0xB0" "0x46" (path: *const u8) -> u32;
+    krom_address = "0xB0" "0x51" (code: u32) -> u32;
+    krom_offset = "0xB0" "0x53" (code: u32) -> u32;
     putchar = "0xB0" "0x3D" (letter: u32) -> ();
     puts = "0xB0" "0x3F" (text: *const u8) -> ();
 }

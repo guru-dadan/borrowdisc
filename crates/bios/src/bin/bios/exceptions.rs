@@ -3,6 +3,7 @@
 //! <https://psx-spx.consoledev.net/cpuspecifications/>
 
 use crate::card;
+use crate::cdasync;
 use crate::pad;
 use core::ptr::{read_volatile, write_volatile};
 
@@ -28,19 +29,27 @@ const CAUSE: usize = 36;
 /// A thread control block: status, a free word, then the saved registers.
 #[repr(C)]
 pub struct Thread {
-    status: u32,
-    unused: u32,
-    saved: [u32; 46],
+    pub status: u32,
+    pub unused: u32,
+    pub saved: [u32; 46],
 }
 
-const THREADS: usize = 4;
-static mut THREAD_TABLE: [Thread; THREADS] = [const {
+/// The status of a thread block.
+pub const UNUSED: u32 = 0x1000;
+pub const USED: u32 = 0x4000;
+
+/// Room for as many threads as a program may ask for; a console has 4 unless
+/// SYSTEM.CNF says otherwise.
+const ROOM: usize = 8;
+static mut THREAD_TABLE: [Thread; ROOM] = [const {
     Thread {
         status: 0,
         unused: 0,
         saved: [0; 46],
     }
-}; THREADS];
+}; ROOM];
+/// How many of them there are.
+static mut THREADS: u32 = 0;
 /// The process control block: only the current thread.
 static mut PROCESS: u32 = 0;
 /// The first element of each of the four chains, and a free word each.
@@ -225,21 +234,18 @@ unsafe extern "C" {
 pub unsafe fn set_up() {
     // SAFETY: nothing else runs yet, and the low words are free for the table.
     unsafe {
-        let thread = &raw mut THREAD_TABLE as *mut Thread;
-        // The first thread is in use, the others are free.
-        for n in 0..THREADS {
-            let status = if n == 0 { 0x4000 } else { 0x1000 };
-            write_volatile(&raw mut (*thread.add(n)).status, status);
-        }
+        let thread = thread(0);
         write_volatile(&raw mut PROCESS, thread as u32);
+        write_volatile(&raw mut (*thread).status, USED);
+        configure(4);
+        events::configure(16);
         let tables = [
             (0x100, (&raw const CHAINS) as u32, 4 * 8),
             (0x108, (&raw const PROCESS) as u32, 4),
-            (0x110, thread as u32, (THREADS * size_of::<Thread>()) as u32),
             (
                 0x120,
                 events::table() as u32,
-                (events::EVENTS * size_of::<events::Event>()) as u32,
+                (events::count() * size_of::<events::Event>()) as u32,
             ),
         ];
         for (address, base, size) in tables {
@@ -248,6 +254,33 @@ pub unsafe fn set_up() {
         }
         write_volatile(I_MASK, 0);
         write_volatile(I_STAT, 0);
+    }
+}
+
+pub fn thread(index: usize) -> *mut Thread {
+    (&raw mut THREAD_TABLE).cast::<Thread>().wrapping_add(index)
+}
+
+pub fn threads() -> usize {
+    // SAFETY: a single word.
+    unsafe { read_volatile(&raw const THREADS) as usize }
+}
+
+/// Sets how many threads there are. The one that runs stays; the others are
+/// free afterwards.
+pub fn configure(wanted: u32) {
+    let count = (wanted as usize).clamp(1, ROOM);
+    // SAFETY: blocks of the table and words of the kernel.
+    unsafe {
+        let current = read_volatile(&raw const PROCESS) as *mut Thread;
+        for n in 0..ROOM {
+            if thread(n) != current {
+                write_volatile(&raw mut (*thread(n)).status, UNUSED);
+            }
+        }
+        write_volatile(&raw mut THREADS, count as u32);
+        write_volatile(0x110 as *mut u32, thread(0) as u32);
+        write_volatile(0x114 as *mut u32, (count * size_of::<Thread>()) as u32);
     }
 }
 
@@ -329,6 +362,7 @@ fn interrupt() {
     if pending() & 1 != 0 {
         card::tick();
     }
+    cdasync::interrupt();
     pad::poll();
     for priority in 0..4 {
         // SAFETY: the chains hold elements given to `enqueue`: the next one,
@@ -392,7 +426,11 @@ extern "C" fn handle_exception(saved: *mut u32) {
                 2 => set(SR, get(SR) | INTERRUPTS),
                 // Another thread becomes the current one.
                 // SAFETY: a single word; the program gives a thread block.
-                3 => unsafe { write_volatile(&raw mut PROCESS, get(R5)) },
+                3 => unsafe {
+                    // What the thread that is left gets when it goes on.
+                    set(R2, 1);
+                    write_volatile(&raw mut PROCESS, get(R5));
+                },
                 _ => events::deliver(0xF000_0010, 0x4000),
             }
         }

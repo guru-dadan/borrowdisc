@@ -1,6 +1,6 @@
 # Kompatibilitas game dengan kernel bawaan
 
-Diuji 2026-12-30, kernel bawaan 0.1.1, tanpa jendela (tombol diputar dari skrip). Suara dan rasa bermain tidak diuji.
+Diuji 2026-12-30, kernel bawaan 0.1.1 (termasuk thread, malloc, CD-ROM asinkron, dan huruf bawaan), tanpa jendela (tombol diputar dari skrip). Suara dan rasa bermain tidak diuji.
 
 | Game | Tanpa memory card | Dengan memory card |
 |---|---|---|
@@ -10,4 +10,6 @@ Diuji 2026-12-30, kernel bawaan 0.1.1, tanpa jendela (tombol diputar dari skrip)
 
 Kernel 0.1.0 (BorrowDisc 0.3.4) gagal dengan memory card pada ketiga game ini: Crash tidak bisa menyimpan dan memuat, Metal Slug X macet di "Checking memory card".
 
-Belum diuji: disc GameShark pada putaran ini, dan file `.ecm`.
+Disc GameShark (CDX 3) ditukar dengan Metal Slug X (Japan): cheat bekerja sampai bermain di stage 1.
+
+Belum diuji: file `.ecm`. Huruf Jepang dari kernel bawaan belum ada (tampil sebagai kotak); Metal Slug X (Japan) memakai hurufnya sendiri.

@@ -352,6 +352,62 @@ extern "C" fn main() -> ! {
             }
         }
         erase(long);
+
+        // A deleted file brought back.
+        create_and_close(name);
+        called();
+        erase(name);
+        called();
+        line(b"undelete", undelete(name));
+        line(b"  errno", get_errno());
+        line(b"  called", called());
+        line(b"  found", u32::from(!firstfile(name, entry).is_null()));
+        line(b"undelete again", undelete(name));
+        line(b"  errno", get_errno());
+        line(b"undelete nothing", undelete(c"bu00:NEVER".as_ptr().cast()));
+        line(b"  errno", get_errno());
+
+        // A card with one broken sector, the second of the first block: what
+        // is written there goes to the first of the replacements.
+        format(c"bu00:".as_ptr().cast());
+        let room = data.cast::<[u8; 128]>();
+        let mut list = [0u8; 128];
+        list[0] = 65;
+        list[8] = 0xFF;
+        list[9] = 0xFF;
+        list[127] = 65;
+        room.write_volatile(list);
+        card_write(0, 16, data);
+        delivered(&events);
+        new_card();
+        card_load(0);
+        delivered(&events);
+        called();
+        create_and_close(name);
+        let file = open(name, 2);
+        for n in 0..128 {
+            data.add(n).write_volatile(0x11);
+            data.add(128 + n).write_volatile(0x22);
+        }
+        line(b"write over broken", write(file, data, 256));
+        close(file);
+        for sector in [64, 65, 36] {
+            room.write_volatile([0xEE; 128]);
+            card_read(0, sector, data);
+            delivered(&events);
+            line(b"  sector", sector);
+            line(b"  holds", data.cast::<u32>().read_volatile());
+        }
+        data.add(128).write_bytes(0, 128);
+        let file = open(name, 1);
+        line(b"read over broken", read(file, data, 256));
+        line(
+            b"  second frame",
+            data.add(128).cast::<u32>().read_volatile(),
+        );
+        close(file);
+        delivered(&events);
+        called();
     }
     print(b"end\n");
     loop {

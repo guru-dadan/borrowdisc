@@ -4,8 +4,7 @@
 //! <https://psx-spx.consoledev.net/kernelbios/> and
 //! <https://psx-spx.consoledev.net/memorycontrol/>
 //!
-//! Not there yet: most of the threads, controllers, the files of the disc as
-//! the kernel offers them to programs, memory cards and fonts.
+//! Not there yet: the Japanese characters.
 
 #![no_std]
 #![no_main]
@@ -17,17 +16,21 @@ use borrowbios::{print, print_hex};
 
 mod cache;
 mod card;
+mod cdasync;
 mod disc;
 mod events;
 mod exceptions;
 mod exec;
 mod files;
 mod fixed;
+mod font;
 mod format;
 mod kernel;
+mod memory;
 mod pad;
 mod patches;
 mod shell;
+mod threads;
 
 // The console starts here. The first write sets how the ROM itself is read.
 core::arch::global_asm!(
@@ -246,6 +249,7 @@ unsafe fn set_up_kernel() {
             exceptions::__exception as *const () as usize,
         );
         exceptions::set_up();
+        memory::set_up_kernel_memory();
         // At an exception only r26 and r27 are free.
         jump_at(
             0x8000_0080,

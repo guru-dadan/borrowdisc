@@ -9,15 +9,18 @@ use borrowbios::{print, print_hex};
 
 use crate::cache::__flush_cache;
 use crate::exec::{EMPTY, Header};
+use crate::threads;
 
 const BANK: *mut u8 = 0x1F80_1800 as *mut u8;
 const PORT_1: *mut u8 = 0x1F80_1801 as *mut u8;
 const PORT_2: *mut u8 = 0x1F80_1802 as *mut u8;
 const PORT_3: *mut u8 = 0x1F80_1803 as *mut u8;
 
-const DATA_READY: u8 = 1;
-const COMPLETE: u8 = 2;
-const ACKNOWLEDGED: u8 = 3;
+pub const DATA_READY: u8 = 1;
+pub const COMPLETE: u8 = 2;
+pub const ACKNOWLEDGED: u8 = 3;
+pub const END: u8 = 4;
+pub const FAILED: u8 = 5;
 
 /// Bytes of data in a sector.
 pub const SECTOR: usize = 2048;
@@ -33,7 +36,7 @@ fn write(port: *mut u8, value: u8) {
 }
 
 /// Sends a command, having cleared what was left of the one before.
-fn send(command: u8, parameters: &[u8]) {
+pub fn send(command: u8, parameters: &[u8]) {
     write(BANK, 1);
     // Acknowledge everything and empty the parameters.
     write(PORT_3, 0x5F);
@@ -61,6 +64,37 @@ fn response() -> u8 {
     }
     write(PORT_3, 0x1F);
     kind
+}
+
+/// The answer that is there, with its first two bytes, acknowledged. 0 if
+/// there is none.
+pub fn answer(bytes: &mut [u8; 2]) -> u8 {
+    write(BANK, 1);
+    let kind = read(PORT_3) & 7;
+    let mut n = 0;
+    while read(BANK) & 0x20 != 0 {
+        let byte = read(PORT_1);
+        if let Some(to) = bytes.get_mut(n) {
+            *to = byte;
+        }
+        n += 1;
+    }
+    if kind != 0 {
+        write(PORT_3, 0x1F);
+    }
+    kind
+}
+
+/// Moves the sector that is waiting to memory.
+pub fn take_data(to: *mut u8, length: usize) {
+    write(BANK, 0);
+    write(PORT_3, 0x80); // Ask for the data.
+    while read(BANK) & 0x40 == 0 {}
+    for n in 0..length {
+        // SAFETY: the caller's program gave room for the sector.
+        unsafe { write_volatile(to.add(n), read(PORT_2)) }
+    }
+    write(PORT_3, 0);
 }
 
 /// Gets the drive ready. A disc that is still spinning up refuses to be read,
@@ -320,6 +354,7 @@ pub fn boot() -> Option<()> {
         0 => &b"PSX.EXE"[..],
         length => &boot.path[..length],
     };
+    threads::set_conf(boot.events, boot.threads, boot.stack);
     let mut header = EMPTY;
     if !program(path, &mut header, true) {
         return None;

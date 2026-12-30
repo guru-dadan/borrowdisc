@@ -3,8 +3,11 @@
 
 use core::ptr::{read_volatile, write_volatile};
 
-/// What a console's kernel reserves by default, 5 of which are its own.
-pub const EVENTS: usize = 16;
+/// Room for as many events as a program may ask for. A console has 16 unless
+/// SYSTEM.CNF says otherwise.
+const ROOM: usize = 32;
+/// How many of them there are.
+static mut EVENTS: u32 = 0;
 
 const FREE: u32 = 0;
 const DISABLED: u32 = 0x1000;
@@ -25,28 +28,47 @@ pub struct Event {
     unused: [u32; 2],
 }
 
-static mut TABLE: [Event; EVENTS] = [Event {
+static mut TABLE: [Event; ROOM] = [Event {
     class: 0,
     status: FREE,
     spec: 0,
     mode: 0,
     function: 0,
     unused: [0; 2],
-}; EVENTS];
+}; ROOM];
 
 pub fn table() -> *mut Event {
     (&raw mut TABLE).cast()
 }
 
+pub fn count() -> usize {
+    // SAFETY: a single word.
+    unsafe { read_volatile(&raw const EVENTS) as usize }
+}
+
+/// Sets how many events there are, and frees them all.
+pub fn configure(wanted: u32) {
+    let count = (wanted as usize).clamp(1, ROOM);
+    // SAFETY: blocks of the table and words of the kernel.
+    unsafe {
+        write_volatile(&raw mut EVENTS, count as u32);
+        for n in 0..ROOM {
+            set_status(table().wrapping_add(n), FREE);
+        }
+        write_volatile(0x120 as *mut u32, table() as u32);
+        write_volatile(0x124 as *mut u32, (count * size_of::<Event>()) as u32);
+    }
+}
+
 /// The blocks one by one. They are read and written whole and volatile, as
 /// interrupts change them behind the back of a program that waits.
 fn blocks() -> impl Iterator<Item = *mut Event> {
-    (0..EVENTS).map(|n| table().wrapping_add(n))
+    (0..count()).map(|n| table().wrapping_add(n))
 }
 
 fn block(handle: u32) -> Option<*mut Event> {
     let index = (handle & 0xFFFF) as usize;
-    (index < EVENTS).then(|| table().wrapping_add(index))
+    (index < count()).then(|| table().wrapping_add(index))
 }
 
 /// # Safety

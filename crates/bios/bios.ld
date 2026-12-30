@@ -47,6 +47,11 @@ SECTIONS
     .data : { *(.data .data.* .sdata .sdata.*) }
     ASSERT(SIZEOF(.data) == 0, "a variable of the kernel does not start at zero")
 
+    /* The characters, where programs read them. */
+    .fixed_66000 0xBFC66000 : { KEEP(*(.fixed.66000)) }
+    .fixed_69d68 0xBFC69D68 : { KEEP(*(.fixed.69d68)) }
+    .fixed_7f8de 0xBFC7F8DE : { KEEP(*(.fixed.7f8de)) }
+
     /* Fills the image up to its full size. */
     .end 0xBFC7FFFC : AT(0xBFC7FFFC) { LONG(0) }
 
