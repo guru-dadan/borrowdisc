@@ -48,7 +48,9 @@ or another program is holding is waited for, for up to a minute.
 ## Netplay
 
 A host and up to seven guests on one local network can play together. All need
-the same version of BorrowDisc and the same BIOS. On one, open **Settings**,
+versions of BorrowDisc that can play together (the newest ones do; the app says
+so if two cannot). A host on the built-in BIOS sends it to guests that need it;
+with any other BIOS, all need the same one. On one, open **Settings**,
 **Netplay** and click **Host a game**; on the others, type the address shown
 there and click **Join**. Guests may also join while the game runs. Everyone
 plays with their own controller 1 and the host's memory cards; a guest's own

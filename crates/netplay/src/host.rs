@@ -246,14 +246,25 @@ impl Host {
             wire::FAILED if payload.is_empty() => Err("the connection is over.".to_owned()),
             wire::FAILED => Err(String::from_utf8_lossy(payload).into_owned()),
             wire::HELLO if self.remotes[index].disc.is_none() => {
-                let disc = match wire::greeting(&self.identity, payload) {
-                    Ok(disc) => disc,
+                let greeting = wire::greeting(&self.identity, payload).and_then(|theirs| {
+                    let same = theirs.bios == self.identity.bios;
+                    match self.identity.shared_bios {
+                        _ if same => Ok((theirs.disc, None)),
+                        Some(bios) => Ok((theirs.disc, Some(bios))),
+                        None => Err(wire::OTHER_BIOS.to_owned()),
+                    }
+                });
+                let (disc, bios) = match greeting {
+                    Ok(greeting) => greeting,
                     Err(reason) => {
                         let message = reason.clone().into_bytes();
                         self.remotes[index].peer.send(wire::REFUSE, message);
                         return Err(reason);
                     }
                 };
+                if let Some(bios) = bios {
+                    self.remotes[index].peer.send(wire::BIOS, bios.to_vec());
+                }
                 let seat = self.free_seat();
                 let remote = &mut self.remotes[index];
                 remote.disc = Some(disc);

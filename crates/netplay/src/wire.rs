@@ -14,7 +14,7 @@ use borrowdisc_core::sio::{MemCard, PLAYERS};
 use crate::{DELAYS, Identity, Lid, PORT, Start, State, Turn};
 
 const MAGIC: &[u8] = b"BDNP";
-const PROTOCOL: u8 = 4;
+const PROTOCOL: u8 = 5;
 /// A console and two cards are under 4 MB.
 const LARGEST: usize = 16 << 20;
 /// How long a connection stays open for reading once all is sent.
@@ -37,6 +37,7 @@ pub const CHECK: u8 = 6;
 pub const DISC: u8 = 7;
 pub const SECTORS: u8 = 8;
 pub const FRAME: u8 = 9;
+pub const BIOS: u8 = 10;
 
 /// Gives a disc to send, on the thread that sends it.
 pub type Open = Arc<dyn Fn() -> Result<Disc, String> + Send + Sync>;
@@ -287,23 +288,39 @@ pub fn hello(identity: &Identity) -> Vec<u8> {
     payload.push(PROTOCOL);
     payload.extend(identity.bios.to_le_bytes());
     payload.extend(identity.disc.to_le_bytes());
-    payload.extend(identity.version.as_bytes());
+    payload.push(u8::from(identity.shared_bios.is_some()));
+    payload.extend(identity.compat.as_bytes());
     payload
 }
 
-/// The disc in the other side's tray, or why the two cannot play together.
-pub fn greeting(mine: &Identity, theirs: &[u8]) -> Result<u64, String> {
+/// What the other side said of itself.
+pub struct Greeting {
+    pub bios: u64,
+    /// The disc in its tray.
+    pub disc: u64,
+    /// Whether it can send its BIOS.
+    pub shares_bios: bool,
+}
+
+pub const OTHER_BIOS: &str = "All need the same BIOS.";
+
+/// What the other side said, or why the two cannot play together. The BIOS is
+/// left to the caller, as only the host can send one.
+pub fn greeting(mine: &Identity, theirs: &[u8]) -> Result<Greeting, String> {
     let mut bytes = Bytes(theirs);
     let ours = bytes.take(MAGIC.len()) == Some(MAGIC) && bytes.u8() == Some(PROTOCOL);
     let (Some(bios), Some(disc)) = (bytes.u64(), bytes.u64()) else {
         return Err("The other side is not a BorrowDisc that can play with this one.".to_owned());
     };
-    if !ours || bytes.0 != mine.version.as_bytes() {
-        Err("All need the same version of BorrowDisc.".to_owned())
-    } else if bios != mine.bios {
-        Err("All need the same BIOS.".to_owned())
+    let shares_bios = bytes.u8() == Some(1);
+    if !ours || bytes.0 != mine.compat.as_bytes() {
+        Err("These versions of BorrowDisc cannot play together. Update all of them.".to_owned())
     } else {
-        Ok(disc)
+        Ok(Greeting {
+            bios,
+            disc,
+            shares_bios,
+        })
     }
 }
 

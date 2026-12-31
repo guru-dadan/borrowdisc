@@ -61,6 +61,9 @@ pub(crate) struct Guest {
     their_disc: u64,
     arriving: Option<Arriving>,
     received: HashMap<u64, Held>,
+    /// The host's BIOS, by its hash, while it is still to come.
+    wanted_bios: Option<u64>,
+    pub(crate) host_bios: Option<Vec<u8>>,
 }
 
 impl Guest {
@@ -86,6 +89,8 @@ impl Guest {
             their_disc: 0,
             arriving: None,
             received: HashMap::new(),
+            wanted_bios: None,
+            host_bios: None,
         }
     }
 
@@ -158,10 +163,24 @@ impl Guest {
             wire::FAILED => Some(Event::Ended("The host is gone.".to_owned())),
             wire::REFUSE => Some(Event::Ended(String::from_utf8_lossy(payload).into_owned())),
             wire::HELLO if matches!(self.phase, Phase::Greeting) => {
-                if let Err(reason) = wire::greeting(&self.identity, payload) {
-                    return Some(Event::Ended(reason));
+                let theirs = match wire::greeting(&self.identity, payload) {
+                    Ok(theirs) => theirs,
+                    Err(reason) => return Some(Event::Ended(reason)),
+                };
+                if theirs.bios != self.identity.bios {
+                    if !theirs.shares_bios {
+                        return Some(Event::Ended(wire::OTHER_BIOS.to_owned()));
+                    }
+                    self.wanted_bios = Some(theirs.bios);
                 }
                 self.phase = Phase::Preparing;
+                None
+            }
+            wire::BIOS if preparing => {
+                if self.wanted_bios.take() != Some(hash(payload)) {
+                    return nonsense();
+                }
+                self.host_bios = Some(payload.to_vec());
                 None
             }
             wire::DISC if (preparing || running) && self.arriving.is_none() => {
@@ -196,8 +215,8 @@ impl Guest {
                 let Some((opening, start)) = wire::read_start(payload) else {
                     return nonsense();
                 };
-                // Its disc has to have come before it.
-                if !self.has(opening.disc) {
+                // Its BIOS and disc have to have come before it.
+                if self.wanted_bios.is_some() || !self.has(opening.disc) {
                     return nonsense();
                 }
                 self.epoch = opening.epoch;

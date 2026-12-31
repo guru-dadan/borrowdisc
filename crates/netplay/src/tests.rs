@@ -13,9 +13,10 @@ const PATIENCE: Duration = Duration::from_secs(30);
 
 fn identity() -> Identity {
     Identity {
-        version: "1.0.0".to_owned(),
+        compat: "1.0.0".to_owned(),
         bios: 1,
         disc: 0,
+        shared_bios: None,
     }
 }
 
@@ -61,6 +62,9 @@ impl Computer {
         while let Some(event) = self.session.poll() {
             match event {
                 Event::Begin(start) => {
+                    if let Some(bios) = self.session.host_bios() {
+                        self.system = System::with_bios(bios).unwrap();
+                    }
                     self.system.load_state(&start.state).unwrap();
                     self.turns.clear();
                     self.starts += 1;
@@ -367,4 +371,39 @@ fn another_bios_is_refused() {
     assert!(game.guests[0].ended.as_ref().unwrap().contains("BIOS"));
     assert_eq!(game.host.session.members().len(), 1);
     assert!(!game.host.session.running());
+}
+
+#[test]
+fn a_guest_with_another_bios_is_sent_the_built_in_one() {
+    let bios: &'static [u8] = include_bytes!("../../../assets/borrowbios.bin");
+    let mut game = Game::new(Identity {
+        bios: hash(bios),
+        shared_bios: Some(bios),
+        ..identity()
+    });
+    game.host.system = System::with_bios(bios).unwrap();
+    game.join(identity());
+    assert_eq!(game.guests[0].session.host_bios(), Some(bios));
+    // Past the first comparison of the consoles.
+    game.run(130);
+    game.assert_same();
+}
+
+/// The built-in BIOS run for a while, as a fingerprint of how the emulator
+/// behaves and of what a save state holds.
+#[test]
+fn a_change_of_behaviour_asks_for_a_new_compat_number() {
+    let bios = include_bytes!("../../../assets/borrowbios.bin");
+    let mut system = System::with_bios(bios).unwrap();
+    for _ in 0..240 {
+        system.run_frame();
+    }
+    let now = (crate::COMPAT, crate::hash(&system.save_state()));
+    assert_eq!(
+        now,
+        ("1", 13289186744230381398),
+        "the emulation or the save state changed: raise COMPAT, then put the \
+         new pair here (only the pair if just the built-in BIOS changed, as \
+         players compare that themselves)"
+    );
 }

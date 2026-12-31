@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use borrowdisc_core::cdrom::DriveState;
 use borrowdisc_core::disc::Disc as Image;
 use borrowdisc_core::sio::MemCard;
+use borrowdisc_core::system::System;
 use borrowdisc_data::{DataDir, open_disc};
 use eframe::egui;
 
@@ -15,7 +16,7 @@ use crate::audio::Audio;
 use crate::deck::{Disc, Phase};
 use crate::input::State;
 use crate::netplay::{self, Event, Identity, Lid, Session, Start};
-use crate::{Action, App, CATCH_UP, Page, bindings, boot, update};
+use crate::{Action, App, BUILT_IN, Bios, CATCH_UP, Page, bindings, boot};
 
 /// How often to look for the others while waiting for them.
 const WAIT: Duration = Duration::from_millis(2);
@@ -117,15 +118,19 @@ impl App {
 
     fn identity(&self) -> Result<Identity, String> {
         let bios = match &self.library.bios {
-            Some(Ok(bios)) => bios.image()?,
+            Some(Ok(bios)) => bios,
             Some(Err(message)) => return Err(message.clone()),
             None => return Err("There is no BIOS yet.".to_owned()),
         };
+        // Ours may be sent to the others; a dump may not.
+        let shared_bios = matches!(bios, Bios::BuiltIn).then_some(BUILT_IN);
+        let bios = bios.image()?;
         let mut image = self.image()?;
         Ok(Identity {
-            version: update::CURRENT.to_owned(),
+            compat: netplay::COMPAT.to_owned(),
             bios: netplay::hash(&bios),
             disc: netplay::disc_identity(image.as_mut()),
+            shared_bios,
         })
     }
 
@@ -231,7 +236,12 @@ impl App {
             // What the guest's own game saved goes to disk first.
             self.power_off();
             self.netplay.borrowed = true;
-            self.system = Some(boot(&bios)?);
+            let host_bios = self.netplay.session.as_ref().and_then(Session::host_bios);
+            self.system = Some(match host_bios {
+                Some(image) => System::with_bios(image)
+                    .map_err(|error| format!("Cannot use the host's BIOS: {error:?}"))?,
+                None => boot(&bios)?,
+            });
             self.debugger.reset();
             // The console also runs without sound.
             match Audio::open() {

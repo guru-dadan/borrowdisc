@@ -96,6 +96,7 @@ File yang sudah ada tidak boleh ditimpa saat folder disiapkan. Path diurus `crat
 - Kode, komentar, dan pesan commit dalam bahasa Inggris.
 - Satu commit untuk satu perubahan logis.
 - Perbaikan akurasi disertai test yang menunjukkan perilakunya.
+- Netplay mencocokkan `COMPAT` di `crates/netplay`, bukan versi aplikasi. Naikkan bila emulasi, isi save state, atau pesan jaringan berubah. Test sidik jari di `crates/netplay` menangkap sebagian besar perubahan, tidak semuanya (tanpa disc, jadi CD-ROM, GTE, dan MDEC tidak ikut).
 - Field baru pada state emulator ikut diserialisasi (`crates/core/src/state.rs`); kalau tata letaknya berubah, naikkan `FORMAT`.
 - Perilaku hardware yang belum pasti diberi komentar `// UNVERIFIED:` beserta sumbernya.
 

@@ -14,6 +14,9 @@
 //! A guest with another disc in the tray, or none, is sent the host's. It is
 //! kept in memory only and is gone with the session. The lid is the host's.
 //!
+//! A host that uses the built-in BIOS also sends it to guests with another
+//! one, so that different versions of it can play together.
+//!
 //! The crate knows nothing of windows or input devices: the program using it
 //! gives it what its player holds, and gets the controllers of the next frame.
 
@@ -43,6 +46,11 @@ pub const HOST: u32 = 0;
 
 /// Frames between two comparisons of the consoles.
 const CHECK_EVERY: u32 = 120;
+
+/// Which builds can play together: those with the same number here, whatever
+/// their version. Raise it when a change makes the emulation, the save state or
+/// the messages differ from before; a test watches for most such changes.
+pub const COMPAT: &str = "1";
 
 /// What one player's controller is doing in a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,9 +94,13 @@ pub struct Turn {
 /// What all must have the same.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Identity {
-    pub version: String,
+    /// [`COMPAT`].
+    pub compat: String,
     pub bios: u64,
     pub disc: u64,
+    /// The BIOS itself, for a host to send to guests with another one. Only
+    /// one that may be passed on, so one built into the program.
+    pub shared_bios: Option<&'static [u8]>,
 }
 
 /// What the host's game begins with.
@@ -319,6 +331,15 @@ impl Session {
         match &self.0 {
             Side::Host(_) => None,
             Side::Guest(guest) => guest.host_disc(),
+        }
+    }
+
+    /// The guest, with another BIOS than the host: what to start the console
+    /// with in place of its own.
+    pub fn host_bios(&self) -> Option<&[u8]> {
+        match &self.0 {
+            Side::Host(_) => None,
+            Side::Guest(guest) => guest.host_bios.as_deref(),
         }
     }
 
