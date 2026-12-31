@@ -14,6 +14,7 @@ Status: GTE, controller DualShock (keyboard dan gamepad, belum dicoba dengan sti
 |---|---|
 | `crates/core` | Emulasi: CPU, bus, DMA, GPU, GTE, SPU, CD-ROM, MDEC, SIO, timer |
 | `crates/cli` | Runner headless untuk test dan debugging |
+| `crates/render` | Menggambar ulang dengan kartu grafis (wgpu) dari daftar perintah GPU di `core`, tanpa bergantung pada jendela |
 | `crates/netplay` | Main bersama lewat jaringan (lockstep), tanpa bergantung pada UI |
 | `crates/data` | Folder data pengguna: pengaturan, BIOS, save |
 | `crates/bios` | BIOS pengganti, ditulis dari nol; berjalan di PS1, di luar workspace |

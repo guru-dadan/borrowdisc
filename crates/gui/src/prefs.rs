@@ -6,6 +6,9 @@ use crate::netplay::{DEFAULT_DELAY, DELAYS};
 
 pub const STATE_SLOTS: u8 = 4;
 
+/// How many times finer the graphics card can draw.
+pub const CARD_SCALES: [u8; 3] = [2, 4, 8];
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prefs {
     /// Stretch the picture over the whole screen instead of keeping 4:3.
@@ -37,6 +40,9 @@ pub struct Prefs {
     pub netplay_delay: u8,
     /// Draw twice as fine as the console does.
     pub upscale: bool,
+    /// Let the graphics card draw the picture, `card_scale` times finer.
+    pub graphics_card: bool,
+    pub card_scale: u8,
 }
 
 impl Default for Prefs {
@@ -58,6 +64,8 @@ impl Default for Prefs {
             netplay_address: String::new(),
             netplay_delay: DEFAULT_DELAY,
             upscale: false,
+            graphics_card: false,
+            card_scale: 4,
         }
     }
 }
@@ -93,6 +101,10 @@ impl Prefs {
             gdb_server: yes("gdb_server", default.gdb_server),
             rewind: yes("rewind", default.rewind),
             upscale: yes("upscale", default.upscale),
+            graphics_card: yes("graphics_card", default.graphics_card),
+            card_scale: number("card_scale")
+                .filter(|scale| CARD_SCALES.contains(scale))
+                .unwrap_or(default.card_scale),
             netplay_address: value("netplay_address").unwrap_or_default(),
             netplay_delay: number("netplay_delay")
                 .filter(|delay| DELAYS.contains(delay))
@@ -100,7 +112,7 @@ impl Prefs {
         }
     }
 
-    fn values(&self) -> [(&'static str, String); 18] {
+    fn values(&self) -> [(&'static str, String); 20] {
         let yes = |on: bool| if on { "yes" } else { "no" }.to_owned();
         [
             ("stretch", yes(self.stretch)),
@@ -121,6 +133,8 @@ impl Prefs {
             ("netplay_address", self.netplay_address.clone()),
             ("netplay_delay", self.netplay_delay.to_string()),
             ("upscale", yes(self.upscale)),
+            ("graphics_card", yes(self.graphics_card)),
+            ("card_scale", self.card_scale.to_string()),
         ]
     }
 
@@ -158,6 +172,8 @@ mod tests {
             netplay_address: "192.168.1.5".to_owned(),
             netplay_delay: 4,
             upscale: true,
+            graphics_card: true,
+            card_scale: 8,
             ..Prefs::default()
         };
         let values = prefs.values();

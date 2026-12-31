@@ -1,6 +1,7 @@
 //! Software rasteriser for polygons, lines and rectangles.
 
-use super::{Gpu, VRAM_HEIGHT, VRAM_WIDTH};
+use super::{Command, Corner, Gpu, VRAM_HEIGHT, VRAM_WIDTH};
+use super::{Style as Recorded, Texture};
 
 /// A colour that is about to be written.
 #[derive(Clone, Copy)]
@@ -25,6 +26,18 @@ struct Vertex {
     color: [i32; 3],
     u: i32,
     v: i32,
+}
+
+impl Vertex {
+    fn corner(self) -> Corner {
+        Corner {
+            x: self.x,
+            y: self.y,
+            color: self.color.map(|channel| channel.clamp(0, 255) as u8),
+            u: self.u,
+            v: self.v,
+        }
+    }
 }
 
 /// How the pixels of one primitive are produced.
@@ -148,6 +161,29 @@ impl Gpu {
             x(self.area_bottom_right),
             y(self.area_bottom_right),
         )
+    }
+
+    /// The same shape as the list of commands describes it.
+    fn recorded(&self, style: Style) -> Recorded {
+        let depth = [4, 8, 16, 16][((self.draw_mode >> 7) & 3) as usize];
+        Recorded {
+            texture: style.textured.then(|| Texture {
+                page: (
+                    (self.draw_mode & 0xF) as u16 * 64,
+                    ((self.draw_mode >> 4) & 1) as u16 * 256,
+                ),
+                clut: (style.clut_x as u16, style.clut_y as u16),
+                depth,
+                window: self.texture_window,
+                raw: style.raw,
+            }),
+            blend: style
+                .transparent
+                .then_some(((self.draw_mode >> 5) & 3) as u8),
+            dither: style.dither,
+            set_mask: self.mask_bits & 1 != 0,
+            check_mask: self.mask_bits & 2 != 0,
+        }
     }
 
     fn texel(&self, u: i32, v: i32, style: Style) -> u16 {
@@ -342,6 +378,18 @@ impl Gpu {
             return;
         }
         let (left, top, right, bottom) = self.clip();
+        let command = Command::Triangle {
+            corners: [a, b, c].map(Vertex::corner),
+            style: self.recorded(style),
+            clip: [left, top, right, bottom],
+        };
+        let bounds = [
+            min_x.max(left),
+            min_y.max(top),
+            max_x.min(right),
+            max_y.min(bottom),
+        ];
+        self.record_shape(command, bounds);
         if let Some(scale) = self.larger.as_ref().map(|larger| larger.scale() as i32) {
             let finer = |vertex: Vertex| Vertex {
                 x: vertex.x * scale,
@@ -417,6 +465,19 @@ impl Gpu {
             let (x, y) = (along(a.x, dx), along(a.y, dy));
             if (left..=right).contains(&x) && (top..=bottom).contains(&y) {
                 let color = [0, 1, 2].map(|n| along(a.color[n], b.color[n] - a.color[n]));
+                let point = Vertex {
+                    x,
+                    y,
+                    color,
+                    ..Vertex::default()
+                };
+                let command = Command::Rectangle {
+                    corner: point.corner(),
+                    width: 1,
+                    height: 1,
+                    style: self.recorded(style),
+                };
+                self.record_shape(command, [x, y, x, y]);
                 self.block(x, y, color, 0, 0, style);
             }
         }
@@ -443,8 +504,27 @@ impl Gpu {
             _ => (16, 16),
         };
         let (left, top, right, bottom) = self.clip();
-        for y in origin.y.max(top)..(origin.y + height).min(bottom + 1) {
-            for x in origin.x.max(left)..(origin.x + width).min(right + 1) {
+        let across = origin.x.max(left)..(origin.x + width).min(right + 1);
+        let down = origin.y.max(top)..(origin.y + height).min(bottom + 1);
+        if !across.is_empty() && !down.is_empty() {
+            let first = Vertex {
+                x: across.start,
+                y: down.start,
+                color,
+                u: u0 + across.start - origin.x,
+                v: v0 + down.start - origin.y,
+            };
+            let command = Command::Rectangle {
+                corner: first.corner(),
+                width: across.end - across.start,
+                height: down.end - down.start,
+                style: self.recorded(style),
+            };
+            let bounds = [across.start, down.start, across.end - 1, down.end - 1];
+            self.record_shape(command, bounds);
+        }
+        for y in down {
+            for x in across.clone() {
                 self.block(x, y, color, u0 + x - origin.x, v0 + y - origin.y, style);
             }
         }

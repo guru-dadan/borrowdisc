@@ -9,7 +9,10 @@
 //! the video memory ([`Gpu::set_upscale`]). Games only ever see the real one.
 
 mod raster;
+mod record;
 mod upscale;
+
+pub use record::{Area, Command, Corner, Style, Texture};
 
 use crate::irq::{self, Irq};
 use crate::timers::VideoEvents;
@@ -109,6 +112,10 @@ pub struct Gpu {
     /// Only for the picture, so it is no part of the state of the machine.
     #[serde(skip)]
     larger: Option<upscale::Larger>,
+
+    /// What was drawn, for a finer picture made elsewhere. Also no state.
+    #[serde(skip)]
+    recorder: Option<record::Recorder>,
 }
 
 impl Default for Gpu {
@@ -139,6 +146,7 @@ impl Default for Gpu {
             frames: 0,
             trace: Default::default(),
             larger: None,
+            recorder: None,
         };
         gpu.reset();
         gpu
@@ -170,6 +178,9 @@ impl Gpu {
     }
 
     pub(crate) fn swap_memory(&mut self, vram: Box<[u16]>) -> Box<[u16]> {
+        if let Some(recorder) = &mut self.recorder {
+            recorder.lose();
+        }
         std::mem::replace(&mut self.vram, vram)
     }
 
@@ -232,6 +243,9 @@ impl Gpu {
                 }
             }
             self.upload = (!upload.finished()).then_some(upload);
+            if upload.finished() {
+                self.record_write(upload.x, upload.y, upload.width, upload.height);
+            }
             return;
         }
 
@@ -313,6 +327,7 @@ impl Gpu {
                 }
             }
         }
+        self.record_write(x, y, width, height);
     }
 
     fn copy(&mut self, source: u32, destination: u32, size: u32) {
@@ -326,6 +341,13 @@ impl Gpu {
                 larger.copy((sx, sy), (dx, dy), self.mask_bits);
             }
         }
+        let area = Area {
+            x: from.x,
+            y: from.y,
+            width: from.width,
+            height: from.height,
+        };
+        self.record_copy(area, (to.x, to.y));
     }
 
     /// GPUREAD: VRAM download data, or the last GP1(10h) answer.
@@ -466,6 +488,37 @@ impl Gpu {
         events
     }
 
+    /// The part of the video memory that is on the screen, or `None` while
+    /// the screen is off or shows 24 bits for each pixel, which only
+    /// [`Gpu::frame`] can do.
+    pub fn display_area(&self) -> Option<Area> {
+        if self.display_disabled || self.display_mode & 0x10 != 0 {
+            return None;
+        }
+        let (width, height) = self.picture_size();
+        Some(Area {
+            x: (self.display_start & 0x3FF) as usize,
+            y: ((self.display_start >> 10) & 0x1FF) as usize,
+            width,
+            height,
+        })
+    }
+
+    fn picture_size(&self) -> (usize, usize) {
+        let width = if self.display_mode & 0x40 != 0 {
+            368
+        } else {
+            [256, 320, 512, 640][(self.display_mode & 3) as usize]
+        };
+        let start = self.vertical_range & 0x3FF;
+        let end = (self.vertical_range >> 10) & 0x3FF;
+        let mut height = end.saturating_sub(start).clamp(1, 288) as usize;
+        if self.interlaced_480() {
+            height *= 2;
+        }
+        (width, height)
+    }
+
     /// The picture currently sent to the television.
     pub fn frame(&self) -> Frame {
         self.scan_out(1, |x, y| self.vram_pixel(x, y))
@@ -484,17 +537,7 @@ impl Gpu {
 
     /// `pixel` reads the video memory that is `scale` times the real size.
     fn scan_out(&self, scale: usize, pixel_at: impl Fn(usize, usize) -> u16) -> Frame {
-        let width = if self.display_mode & 0x40 != 0 {
-            368
-        } else {
-            [256, 320, 512, 640][(self.display_mode & 3) as usize]
-        };
-        let start = self.vertical_range & 0x3FF;
-        let end = (self.vertical_range >> 10) & 0x3FF;
-        let mut height = end.saturating_sub(start).clamp(1, 288) as usize;
-        if self.interlaced_480() {
-            height *= 2;
-        }
+        let (width, height) = self.picture_size();
         let (width, height) = (width * scale, height * scale);
         let mut rgba = Vec::with_capacity(width * height * 4);
         let left = (self.display_start & 0x3FF) as usize * scale;

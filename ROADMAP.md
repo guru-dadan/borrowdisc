@@ -105,7 +105,7 @@ Debugger sederhana (disassembler, step, breakpoint) sebaiknya sudah dibuat sejak
 
 - [x] Profiling, lalu recompiler (dynarec) x86-64 hanya jika memang dibutuhkan (profiling awal dengan Crash Warped, kira-kira: CPU 39%, timing video 15%, menggambar 15%, loop luar 12%, timer 9%, sisanya 10%; tiga perampingan kecil tidak mempercepat. PGO: Crash Warped dari 7,0 menjadi 4,5 ms per frame di core cepat dan dari 17,5 menjadi 9,6 ms di core hemat daya, hasil emulasi sama; sudah dipasang di workflow rilis dengan program latihan sendiri, rilis 0.3.0 untuk Windows dan Linux berhasil dibangun dengannya, macOS belum dicoba; recompiler tidak diperlukan sekarang)
 - [x] Upscaling 2x di renderer software (bentuk 3D digambar dua kali lebih halus, dipilih di Settings; tekstur dan 2D tetap seperti aslinya)
-- [ ] Renderer hardware
+- [ ] Renderer hardware (sudah dibuat sebagai pilihan di pengaturan Video, bawaannya tetap software; baru dicoba sebentar pada dua game)
 - [x] Rewind (tahan F7; sampai satu menit, mati secara bawaan, mulai dari awal kalau disc diganti; belum dicoba sambil bermain)
 - [x] Build Linux dan macOS (dirilis lewat GitHub Actions)
 

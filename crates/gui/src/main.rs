@@ -5,6 +5,7 @@
 
 mod audio;
 mod bindings;
+mod card;
 mod cheats;
 mod controls;
 mod covers;
@@ -192,6 +193,11 @@ struct App {
     /// `None` while the console is off.
     system: Option<System>,
     texture: Option<egui::TextureHandle>,
+    /// The window's graphics device, to draw the console's picture with.
+    graphics: Option<eframe::egui_wgpu::RenderState>,
+    card: Option<card::Card>,
+    /// The picture the card made, shown instead of `texture`.
+    card_picture: Option<(egui::TextureId, egui::Vec2)>,
     /// Open while the console is on, so a new output device is picked up at
     /// the next start.
     audio: Option<Audio>,
@@ -245,6 +251,9 @@ impl App {
             codes: [true, false, true, false],
             system: None,
             texture: None,
+            graphics: None,
+            card: None,
+            card_picture: None,
             audio: None,
             input: input::Input::new(),
             shown: Page::Play,
@@ -283,6 +292,8 @@ impl App {
         self.rewinder.clear();
         self.system = None;
         self.texture = None;
+        self.card = None;
+        self.card_picture = None;
         self.audio = None;
         for port in 0..bindings::PORTS {
             self.input.rumble(port, [0; 2]);
@@ -788,13 +799,40 @@ impl App {
     /// A console that was just booted or loaded draws as the console does.
     fn set_resolution(&mut self) {
         if let Some(system) = &mut self.system {
-            let scale = if self.prefs.upscale { 2 } else { 1 };
+            let twice = self.prefs.upscale && !self.prefs.graphics_card;
+            let scale = if twice { 2 } else { 1 };
             system.bus.gpu.set_upscale(scale);
+        }
+    }
+
+    /// Lets the graphics card draw the picture, if that is chosen.
+    fn update_card(&mut self) {
+        self.card_picture = None;
+        let Some(system) = &mut self.system else {
+            return;
+        };
+        let gpu = &mut system.bus.gpu;
+        let graphics = self.graphics.as_ref();
+        let Some(graphics) = graphics.filter(|_| self.prefs.graphics_card) else {
+            gpu.set_recording(false);
+            self.card = None;
+            return;
+        };
+        let scale = u32::from(self.prefs.card_scale);
+        if self.card.as_ref().is_none_or(|card| card.scale() != scale) {
+            self.card = Some(card::Card::new(graphics, scale, gpu));
+        }
+        if let Some(card) = &mut self.card {
+            self.card_picture = card.update(gpu, self.prefs.sharp);
         }
     }
 
     fn update_texture(&mut self, ctx: &egui::Context) {
         self.set_resolution();
+        self.update_card();
+        if self.card_picture.is_some() {
+            return;
+        }
         let Some(system) = &self.system else {
             return;
         };
@@ -1108,7 +1146,9 @@ impl App {
 
     /// The picture of the running console inside the screen panel.
     fn game(&self, ui: &mut egui::Ui, rect: egui::Rect) {
-        if let Some(texture) = &self.texture {
+        let drawn = self.texture.as_ref().map(egui::TextureHandle::id);
+        let card = self.card_picture.map(|(id, _)| id);
+        if let Some(id) = card.or(drawn) {
             // The picture fills a 4:3 screen whatever its resolution, unless
             // it is to be stretched.
             let room = rect.shrink(16.0);
@@ -1119,7 +1159,7 @@ impl App {
                 egui::vec2(width, width * 3.0 / 4.0)
             };
             let picture = egui::Rect::from_center_size(room.center(), size);
-            egui::Image::new((texture.id(), picture.size())).paint_at(ui, picture);
+            egui::Image::new((id, picture.size())).paint_at(ui, picture);
         }
         let sample = self
             .deck
@@ -1524,7 +1564,7 @@ fn main() -> ExitCode {
         viewport = viewport.with_icon(icon);
     }
     update::clean_up();
-    let app = App::new();
+    let mut app = App::new();
     viewport = viewport.with_fullscreen(app.prefs.start_full_screen);
     let options = eframe::NativeOptions {
         viewport,
@@ -1535,6 +1575,7 @@ fn main() -> ExitCode {
         options,
         Box::new(|context| {
             theme::apply(&context.egui_ctx);
+            app.graphics = context.wgpu_render_state.clone();
             Ok(Box::new(app))
         }),
     ) {

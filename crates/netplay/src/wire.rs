@@ -17,6 +17,8 @@ const MAGIC: &[u8] = b"BDNP";
 const PROTOCOL: u8 = 4;
 /// A console and two cards are under 4 MB.
 const LARGEST: usize = 16 << 20;
+/// How long a connection stays open for reading once all is sent.
+const LINGER: Duration = Duration::from_secs(2);
 /// Sectors in one message of a disc.
 const CHUNK: u32 = 256;
 /// A hundred minutes, more than any CD holds.
@@ -63,9 +65,12 @@ impl Peer {
         let failures = sender.clone();
         thread::spawn(move || {
             while let Ok(message) = read_message(&mut reading) {
-                if message.0 == FAILED || sender.send(message).is_err() {
+                if message.0 == FAILED {
                     break;
                 }
+                // Read on even when nobody listens any more: closing a socket
+                // with unread data resets it, and what was said last is lost.
+                let _ = sender.send(message);
             }
             // Tells that the connection is over, though the writer may still
             // hold the channel.
@@ -91,7 +96,10 @@ impl Peer {
                     break;
                 }
             }
-            // Also ends the reading thread.
+            // Says that nothing more comes, then gives the other side time to
+            // read what was said last before the reading thread is ended.
+            let _ = writing.shutdown(Shutdown::Write);
+            thread::sleep(LINGER);
             let _ = writing.shutdown(Shutdown::Both);
         });
         Ok(Self {

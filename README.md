@@ -73,7 +73,7 @@ check the law where you live. BorrowDisc comes with no games.
 **Play**, **Games** and **Settings** at the top switch between the pages; the
 game waits while you are away from Play. **Games** lists every disc in the games
 folder, with a search, and **Insert** puts one in the deck. **Video** sets the shape and smoothing of the
-picture, its resolution (as on the console or twice as fine) and whether to start in full screen, **Audio** the volume, **System**
+picture, what draws it (the processor, up to twice as fine as the console, or the graphics card, up to eight times) and whether to start in full screen, **Audio** the volume, **System**
 the BIOS, the memory cards and the save state slot, and **Folders and update**
 the data folder and new versions. The choices are kept in `settings.ini`.
 

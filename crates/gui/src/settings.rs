@@ -147,15 +147,27 @@ fn video(ui: &mut Ui, prefs: &mut Prefs) -> bool {
         ui.selectable_value(&mut prefs.sharp, false, "Smooth");
         ui.selectable_value(&mut prefs.sharp, true, "Sharp");
     });
-    ui.label("Resolution");
+    ui.label("Drawn by");
     ui.horizontal(|ui| {
-        ui.selectable_value(&mut prefs.upscale, false, "As on the console");
-        ui.selectable_value(&mut prefs.upscale, true, "Twice as fine (2x)");
+        ui.selectable_value(&mut prefs.graphics_card, false, "The processor");
+        ui.selectable_value(&mut prefs.graphics_card, true, "The graphics card (new)");
     });
-    ui.label(
-        RichText::new("Smoother edges on 3D shapes. Needs more of the processor.")
-            .color(theme::MUTED),
-    );
+    ui.label("Resolution");
+    let note = if prefs.graphics_card {
+        ui.horizontal(|ui| {
+            for scale in crate::prefs::CARD_SCALES {
+                ui.selectable_value(&mut prefs.card_scale, scale, format!("{scale}x"));
+            }
+        });
+        "Finer pictures than the processor can draw. Not tried with many games."
+    } else {
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut prefs.upscale, false, "As on the console");
+            ui.selectable_value(&mut prefs.upscale, true, "Twice as fine (2x)");
+        });
+        "Smoother edges on 3D shapes. Needs more of the processor."
+    };
+    ui.label(RichText::new(note).color(theme::MUTED));
     ui.checkbox(&mut prefs.start_full_screen, "Start in full screen");
     *prefs != before
 }
