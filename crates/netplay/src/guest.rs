@@ -12,11 +12,8 @@ use borrowdisc_core::disc::{Disc, Track};
 use borrowdisc_core::system::System;
 
 use crate::wire::{self, Arriving, MemoryDisc, Peer};
-use crate::{CHECK_EVERY, Event, Identity, Lid, State, Turn, disc_identity, hash};
+use crate::{CHECK_EVERY, Event, Identity, Lid, REPORT_EVERY, State, Turn, disc_identity, hash};
 
-/// A guest with more frames than this to run is loading or catching up, and
-/// holds its input back so that nobody waits for it.
-const BEHIND: usize = 4;
 /// Frames that may wait; more would be an hour behind.
 const KEPT_FRAMES: usize = 60 * 60 * 60;
 
@@ -227,6 +224,8 @@ impl Guest {
                 self.send_from = 0;
                 self.frames.clear();
                 self.phase = Phase::Running;
+                // Tells the host from the start that progress is reported.
+                self.report(0);
                 Some(Event::Begin(start))
             }
             wire::SEAT => {
@@ -260,7 +259,7 @@ impl Guest {
     /// Sends what is held, if the host is due an input.
     fn send_input(&mut self, local: State) {
         self.analog |= local.analog;
-        if self.seat.is_none() || self.frames.len() > BEHIND {
+        if self.seat.is_none() {
             return;
         }
         self.send_from = self.send_from.max(self.frame);
@@ -287,16 +286,33 @@ impl Guest {
         self.send_input(local);
         let turn = self.frames.pop_front()?;
         self.frame += 1;
+        // The input this makes due goes now: held until the next call, it
+        // would lose a frame of the time it has to travel.
+        self.send_input(State {
+            analog: false,
+            ..local
+        });
         Some(turn)
     }
 
     pub(crate) fn ran(&mut self, system: &System) {
-        if !self.frame.is_multiple_of(CHECK_EVERY) {
+        if !self.frame.is_multiple_of(REPORT_EVERY) {
             return;
         }
+        // Between the checks only the frame counts, so nothing is hashed.
+        let check = if self.frame.is_multiple_of(CHECK_EVERY) {
+            hash(&system.save_state())
+        } else {
+            0
+        };
+        self.report(check);
+    }
+
+    /// How far this console is, with its check or zero.
+    fn report(&self, check: u64) {
         let mut payload = self.epoch.to_le_bytes().to_vec();
         payload.extend(self.frame.to_le_bytes());
-        payload.extend(hash(&system.save_state()).to_le_bytes());
+        payload.extend(check.to_le_bytes());
         if let Some(peer) = &self.peer {
             peer.send(wire::CHECK, payload);
         }

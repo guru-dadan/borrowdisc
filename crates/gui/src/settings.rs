@@ -213,7 +213,7 @@ fn netplay_page(ui: &mut Ui, prefs: &mut Prefs, about: &About, changes: &mut Cha
     ui.separator();
     ui.add(egui::Slider::new(&mut prefs.netplay_delay, DELAYS).text("Input delay in frames"));
     ui.label(
-        RichText::new("The host's choice counts. Raise it if the game stutters.")
+        RichText::new("The host's choice counts. It is how late the host's own buttons act.")
             .color(theme::MUTED),
     );
     if ui.button("Host a game").clicked() {
@@ -262,10 +262,13 @@ fn members(ui: &mut Ui, taps: [bool; 2], about: &About, changes: &mut Changes) {
             }
         });
     }
-    ui.label(
-        RichText::new("For more than two players, turn on a multitap under Controls.")
-            .color(theme::MUTED),
-    );
+    let hint = if taps[0] {
+        "A multitap is in port 1, so P2 is on it. A game without multitap support \
+         does not see P2: for two players, turn the multitap off under Controls."
+    } else {
+        "For more than two players, turn on a multitap under Controls."
+    };
+    ui.label(RichText::new(hint).color(theme::MUTED));
 }
 
 fn system(ui: &mut Ui, prefs: &mut Prefs, about: &About, changes: &mut Changes) {

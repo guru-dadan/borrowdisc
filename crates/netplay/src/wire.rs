@@ -44,7 +44,8 @@ pub type Open = Arc<dyn Fn() -> Result<Disc, String> + Send + Sync>;
 
 enum Job {
     Message(u8, Vec<u8>),
-    Disc(Open),
+    /// The flag is set once the disc has gone out.
+    Disc(Open, Arc<AtomicBool>),
 }
 
 /// The other side of a connection. It is read and written on threads of their
@@ -88,9 +89,9 @@ impl Peer {
                     Job::Message(kind, payload) => {
                         write_message(&mut writing, kind, &payload).map_err(|e| e.to_string())
                     }
-                    Job::Disc(open) => {
-                        open().and_then(|mut disc| write_disc(&mut writing, &mut disc, &cancelled))
-                    }
+                    Job::Disc(open, sent) => open()
+                        .and_then(|mut disc| write_disc(&mut writing, &mut disc, &cancelled))
+                        .inspect(|()| sent.store(true, Ordering::Relaxed)),
                 };
                 if let Err(error) = done {
                     let _ = failures.send((FAILED, error.into_bytes()));
@@ -115,8 +116,11 @@ impl Peer {
         let _ = self.jobs.send(Job::Message(kind, payload));
     }
 
-    pub fn send_disc(&self, open: Open) {
-        let _ = self.jobs.send(Job::Disc(open));
+    /// Returns a flag that is set once the disc has gone out.
+    pub fn send_disc(&self, open: Open) -> Arc<AtomicBool> {
+        let sent = Arc::new(AtomicBool::new(false));
+        let _ = self.jobs.send(Job::Disc(open, sent.clone()));
+        sent
     }
 }
 

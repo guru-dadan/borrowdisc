@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -126,6 +127,7 @@ impl Game {
             };
             self.host.system.load_state(&start.state).unwrap();
             self.host.session.start(&start, open);
+            self.host.turns.clear();
         }
         for guest in &mut self.guests {
             guest.poll();
@@ -185,6 +187,40 @@ fn buttons(turn: &Turn) -> Vec<Option<u16>> {
         .iter()
         .map(|input| input.map(|state| state.buttons))
         .collect()
+}
+
+/// Lets the disc of [`held_disc`] go.
+static LET_GO: AtomicBool = AtomicBool::new(false);
+
+fn held_disc() -> Result<Disc, String> {
+    while !LET_GO.load(Ordering::Relaxed) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    Ok(disc())
+}
+
+#[test]
+fn the_host_plays_on_while_a_guest_is_sent_the_disc() {
+    let host = Identity {
+        disc: disc_identity(Some(&mut disc())),
+        ..identity()
+    };
+    let mut game = Game::new(host);
+    let session = Session::join(&game.address(), identity());
+    game.guests.push(Computer::new(session));
+    let start = Instant::now();
+    while !game.guests[0].session.running() {
+        assert!(start.elapsed() < PATIENCE, "stuck: join");
+        game.poll(held_disc);
+        game.host.frame(0);
+        // The disc is held until the host has gone further than it would
+        // if it waited for this guest.
+        if game.host.turns.len() > CHECK_EVERY as usize {
+            LET_GO.store(true, Ordering::Relaxed);
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(LET_GO.load(Ordering::Relaxed));
 }
 
 #[test]
@@ -257,17 +293,28 @@ fn the_host_may_only_watch_and_those_who_watch_hold_up_nobody() {
 }
 
 #[test]
-fn the_host_waits_for_a_player_who_stops() {
+fn the_host_never_waits_and_brings_a_guest_that_fell_behind_up_to_date() {
     let mut game = Game::new(identity());
     game.join(identity());
     game.run(20);
-    let before = game.host.turns.len();
-    for _ in 0..50 {
+    // The guest stops, for more than a second of the game.
+    for _ in 0..200 {
         game.poll(no_disc);
         game.host.frame(0);
-        thread::sleep(Duration::from_millis(1));
     }
-    assert!(game.host.turns.len() <= before + 4);
+    assert_eq!(game.host.turns.len(), 220);
+    assert_eq!(game.guests[0].starts, 1);
+    // Back again, it runs what it has, and is then given the game anew.
+    let start = Instant::now();
+    while game.guests[0].starts < 2 {
+        assert!(start.elapsed() < PATIENCE, "stuck: catching up");
+        game.poll(no_disc);
+        game.host.frame(0);
+        game.guests[0].frame(1 << 4);
+    }
+    game.run(game.host.turns.len() + 30);
+    game.assert_same();
+    assert_eq!(buttons(game.host.turns.last().unwrap())[1], Some(1 << 4));
 }
 
 #[test]
@@ -343,12 +390,18 @@ fn the_lid_moves_on_every_side_before_the_same_frame() {
     game.run(10);
     game.host.session.open_lid();
     game.run(30);
-    // The guest has no such disc, so it is sent before the lid closes.
+    // The guest has no such disc. The host does not wait while it is sent.
     game.host.session.close_lid(other, || Ok(disc()));
-    game.run(60);
-    game.assert_same();
+    for _ in 0..10 {
+        game.host.frame(0);
+    }
     let lids: Vec<_> = game.host.turns.iter().filter_map(|t| t.lid).collect();
     assert_eq!(lids, [Lid::Open, Lid::Close(other)]);
+    assert_eq!(game.host.turns.len(), 40);
+    // Then the guest is given the game again, and all are in step.
+    game.until("the disc", |game| game.guests[0].starts == 2);
+    game.run(60);
+    game.assert_same();
     assert_eq!(game.guests[0].session.disc(other).unwrap().length(), 300);
     // Once there, it is not sent again.
     game.host.session.close_lid(other, || panic!("sent twice"));

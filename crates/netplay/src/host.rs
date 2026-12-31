@@ -3,18 +3,24 @@
 use std::collections::{HashSet, VecDeque};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::TryRecvError;
 
 use borrowdisc_core::sio::PLAYERS;
 use borrowdisc_core::system::System;
 
 use crate::wire::{self, Bytes, Open, Opening, Peer};
-use crate::{CHECK_EVERY, Event, GUESTS, HOST, Identity, Lid, Member, Start, State, Turn, hash};
+use crate::{
+    CATCHING_UP, CHECK_EVERY, Event, GUESTS, HOST, Identity, Lid, MAX_LAG, Member, REPORT_EVERY,
+    Start, State, Turn, hash,
+};
 
 /// Comparisons a console that is behind can still be checked against.
 const KEPT_CHECKS: usize = 64;
-/// Inputs a guest may be ahead by.
-const KEPT_INPUTS: usize = 100;
+/// Inputs that may wait to be used. More piled up while the network stalled,
+/// and the older of them are skipped.
+const KEPT_INPUTS: usize = 2;
 
 struct Remote {
     id: u32,
@@ -27,18 +33,92 @@ struct Remote {
     /// Discs it has.
     discs: HashSet<u64>,
     seat: Option<usize>,
-    /// Its inputs by frame, from the frame to run next on.
-    inputs: VecDeque<(u32, State)>,
-    /// Whether it has sent an input since it got its controller: from then on
-    /// the game waits for it. One that is still loading holds up nobody.
-    live: bool,
+    /// Its inputs as they came, for the frames to come.
+    inputs: VecDeque<State>,
+    /// What its controller held last, which it holds on while nothing comes.
+    held: State,
+    /// The last frame it said it had got to.
+    ran: u32,
+    /// Whether it says so more often than with its checks.
+    reports: bool,
+    /// Whether it has said that the game it was last sent is there.
+    arrived: bool,
+    /// Whether it has been close behind the host since.
+    close: bool,
+    /// The frame it was sent up to, when it fell behind.
+    stopped: Option<u32>,
+    /// Set once the disc it waits for before the game has gone out.
+    coming: Option<Arc<AtomicBool>>,
 }
 
 impl Remote {
     fn seat_changed(&mut self, seat: Option<usize>) {
         self.seat = seat;
+        self.let_go();
+    }
+
+    /// Forgets what its controller was doing.
+    fn let_go(&mut self) {
         self.inputs.clear();
-        self.live = false;
+        self.held = State::default();
+    }
+
+    /// What its controller holds in the next frame: an input a frame, so that
+    /// a short press is not lost.
+    fn next_input(&mut self) -> State {
+        self.held.analog = false;
+        if let Some(state) = self.inputs.pop_front() {
+            self.held = state;
+        }
+        self.held
+    }
+
+    /// Whether a disc it needs before the game is still on its way.
+    fn loading(&self) -> bool {
+        (self.coming.as_ref()).is_some_and(|sent| !sent.load(Ordering::Relaxed))
+    }
+
+    /// Frames it may be behind. One that reports only with its checks, as
+    /// older builds do, is known less exactly.
+    fn max_lag(&self) -> u32 {
+        if self.reports {
+            MAX_LAG
+        } else {
+            CHECK_EVERY + MAX_LAG
+        }
+    }
+
+    /// Whether it is too far behind the frame to run next.
+    fn falls_behind(&self, frame: u32) -> bool {
+        let allowed = if self.close {
+            self.max_lag()
+        } else {
+            CATCHING_UP
+        };
+        self.started && self.arrived && frame.saturating_sub(self.ran) > allowed
+    }
+
+    /// Whether it has run what it was sent before it fell behind, so that the
+    /// game sent now does not wait behind it.
+    fn drained(&self) -> bool {
+        let unsaid = if self.reports {
+            REPORT_EVERY
+        } else {
+            CHECK_EVERY
+        };
+        self.stopped
+            .is_none_or(|stopped| self.ran + unsaid > stopped)
+    }
+
+    /// Forgets how far it was, at the start of a game.
+    fn starting(&mut self) {
+        self.started = true;
+        self.arrived = false;
+        self.close = false;
+        self.stopped = None;
+        self.coming = None;
+        self.ran = 0;
+        self.let_go();
     }
 }
 
@@ -187,6 +267,13 @@ impl Host {
 
     fn connected(&mut self, stream: TcpStream, address: IpAddr) -> io::Result<()> {
         let peer = Peer::new(stream)?;
+        // One that fell silent and comes back is not left holding its
+        // controller: a lost connection may take long to be noticed.
+        while let Some(index) =
+            (self.remotes.iter()).position(|r| r.address == address && r.stopped.is_some())
+        {
+            self.drop_remote(index, "it connected again.");
+        }
         if self.remotes.len() >= GUESTS {
             peer.send(wire::REFUSE, b"The game is full.".to_vec());
             return Ok(());
@@ -201,7 +288,13 @@ impl Host {
             discs: HashSet::from([0]),
             seat: None,
             inputs: VecDeque::new(),
-            live: false,
+            held: State::default(),
+            ran: 0,
+            reports: false,
+            arrived: false,
+            close: false,
+            stopped: None,
+            coming: None,
         });
         self.next_id += 1;
         Ok(())
@@ -241,7 +334,7 @@ impl Host {
     /// What a guest said; an error drops it.
     fn receive(&mut self, index: usize, kind: u8, payload: &[u8]) -> Result<(), String> {
         let nonsense = || "it sent nonsense.".to_owned();
-        let (frame, epoch) = (self.frame, self.epoch);
+        let (epoch, frame) = (self.epoch, self.frame);
         match kind {
             wire::FAILED if payload.is_empty() => Err("the connection is over.".to_owned()),
             wire::FAILED => Err(String::from_utf8_lossy(payload).into_owned()),
@@ -275,17 +368,21 @@ impl Host {
             }
             wire::INPUT => {
                 let mut bytes = Bytes(payload);
-                let (Some(said), Some(at), Some(state)) = (bytes.u32(), bytes.u32(), bytes.state())
+                // The frame it was meant for no longer matters.
+                let (Some(said), Some(_), Some(mut state)) =
+                    (bytes.u32(), bytes.u32(), bytes.state())
                 else {
                     return Err(nonsense());
                 };
                 let remote = &mut self.remotes[index];
                 // What was sent before the last start counts no more.
-                if said == epoch && remote.seat.is_some() {
-                    remote.live = true;
-                    if at >= frame && remote.inputs.len() < KEPT_INPUTS {
-                        remote.inputs.push_back((at, state));
+                if said == epoch && remote.started && remote.seat.is_some() {
+                    if remote.inputs.len() == KEPT_INPUTS {
+                        // The Analog button is pressed once, and must count.
+                        let skipped = remote.inputs.pop_front();
+                        state.analog |= skipped.is_some_and(|input| input.analog);
                     }
+                    remote.inputs.push_back(state);
                 }
                 Ok(())
             }
@@ -295,6 +392,16 @@ impl Host {
                 else {
                     return Err(nonsense());
                 };
+                // No check is zero: that is a word on progress alone.
+                self.remotes[index].reports |= theirs == 0;
+                if said == epoch {
+                    let remote = &mut self.remotes[index];
+                    remote.ran = at;
+                    remote.arrived = true;
+                    remote.close |= frame.saturating_sub(at) <= remote.max_lag();
+                }
+                // Only some frames are compared; the rest just say how far it
+                // is.
                 let mine = self.checks.iter().find(|(frame, _)| *frame == at);
                 if said == epoch && mine.is_some_and(|&(_, mine)| mine != theirs) {
                     let reason = "Its console is no longer the same (desync).";
@@ -309,7 +416,9 @@ impl Host {
     }
 
     pub(crate) fn guest_waiting(&self) -> bool {
-        self.remotes.iter().any(|r| r.disc.is_some() && !r.started)
+        self.remotes
+            .iter()
+            .any(|r| r.disc.is_some() && !r.started && !r.loading() && r.drained())
     }
 
     pub(crate) fn start(&mut self, start: &Start, open: Open) {
@@ -321,8 +430,16 @@ impl Host {
         self.checks.clear();
         let (epoch, disc) = (self.epoch, self.disc);
         for remote in self.remotes.iter_mut().filter(|r| r.disc.is_some()) {
+            // One that needs the disc gets it first, while the others play,
+            // and the game as it is by then once the disc has gone out.
             if remote.discs.insert(disc) {
-                remote.peer.send_disc(open.clone());
+                let sent = remote.peer.send_disc(open.clone());
+                if !remote.started {
+                    remote.coming = Some(sent);
+                }
+            }
+            if remote.loading() {
+                continue;
             }
             let opening = Opening {
                 epoch,
@@ -332,9 +449,7 @@ impl Host {
             remote
                 .peer
                 .send(wire::START, wire::start_message(&opening, start));
-            remote.started = true;
-            remote.inputs.clear();
-            remote.live = false;
+            remote.starting();
         }
     }
 
@@ -344,9 +459,14 @@ impl Host {
 
     pub(crate) fn close_lid(&mut self, disc: u64, open: Open) {
         self.disc = disc;
+        // One without the disc drops out while it is sent, so that nobody
+        // waits, and is then given the game as it is by then, as one who
+        // joins is.
         for remote in self.remotes.iter_mut().filter(|r| r.started) {
             if remote.discs.insert(disc) {
-                remote.peer.send_disc(open.clone());
+                remote.coming = Some(remote.peer.send_disc(open.clone()));
+                remote.started = false;
+                remote.let_go();
             }
         }
         self.lids.push_back(Lid::Close(disc));
@@ -364,12 +484,13 @@ impl Host {
             });
         }
         let frame = self.frame;
+        // Nobody is waited for: the host says what every frame holds. One
+        // that falls behind is sent no more, and given the game anew later.
         for remote in &mut self.remotes {
-            while remote.inputs.front().is_some_and(|&(at, _)| at < frame) {
-                remote.inputs.pop_front();
-            }
-            if remote.started && remote.live && remote.inputs.is_empty() {
-                return None;
+            if remote.falls_behind(frame) {
+                remote.started = false;
+                remote.stopped = Some(frame);
+                remote.let_go();
             }
         }
         let mut inputs = [None; PLAYERS];
@@ -382,14 +503,7 @@ impl Host {
             let Some(seat) = remote.seat else {
                 continue;
             };
-            let state = match remote.inputs.front() {
-                Some(&(at, state)) if at == frame => {
-                    remote.inputs.pop_front();
-                    state
-                }
-                _ => State::default(),
-            };
-            inputs[seat] = Some(state);
+            inputs[seat] = Some(remote.next_input());
         }
         let turn = Turn {
             inputs,

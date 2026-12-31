@@ -8,8 +8,10 @@
 //! An input is used a few frames after it is read, which is the time it has to
 //! travel.
 //!
-//! The host says who holds which controller and who only watches. It waits for
-//! those who hold one, never for those who watch, and need not hold one itself.
+//! The host says who holds which controller and who only watches, and need not
+//! hold one itself. It does not wait for input that is late, but holds on to
+//! what that controller did last. It never waits: a guest that falls a second
+//! behind is given the game anew.
 //!
 //! A guest with another disc in the tray, or none, is sent the host's. It is
 //! kept in memory only and is gone with the session. The lid is the host's.
@@ -46,6 +48,15 @@ pub const HOST: u32 = 0;
 
 /// Frames between two comparisons of the consoles.
 const CHECK_EVERY: u32 = 120;
+/// Frames between two words from a guest on how far it is.
+const REPORT_EVERY: u32 = 10;
+/// Frames a guest may be behind the host before the host stops sending it
+/// frames, and gives it the game anew once it has run those it has: one second.
+/// The host itself never waits.
+const MAX_LAG: u32 = 60;
+/// The same for a guest that has not yet caught up since it was given the game,
+/// which takes a moment.
+const CATCHING_UP: u32 = 600;
 
 /// Which builds can play together: those with the same number here, whatever
 /// their version. Raise it when a change makes the emulation, the save state or
@@ -314,7 +325,8 @@ impl Session {
     }
 
     /// The host: closes the lid of every console on the disc with this
-    /// identity, sending it first to those who do not have it.
+    /// identity. Those who do not have it are sent it while the others play
+    /// on, and then wait in [`Session::guest_waiting`] for the game.
     pub fn close_lid(
         &mut self,
         disc: u64,

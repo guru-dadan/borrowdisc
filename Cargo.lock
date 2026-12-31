@@ -499,7 +499,7 @@ dependencies = [
 
 [[package]]
 name = "borrowdisc-cli"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "borrowdisc-core",
  "borrowdisc-data",
@@ -507,7 +507,7 @@ dependencies = [
 
 [[package]]
 name = "borrowdisc-core"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "postcard",
  "serde",
@@ -516,7 +516,7 @@ dependencies = [
 
 [[package]]
 name = "borrowdisc-data"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "borrowdisc-core",
  "chd",
@@ -525,7 +525,7 @@ dependencies = [
 
 [[package]]
 name = "borrowdisc-gui"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "borrowdisc-core",
  "borrowdisc-data",
@@ -541,14 +541,14 @@ dependencies = [
 
 [[package]]
 name = "borrowdisc-netplay"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "borrowdisc-core",
 ]
 
 [[package]]
 name = "borrowdisc-render"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "borrowdisc-core",
  "wgpu",

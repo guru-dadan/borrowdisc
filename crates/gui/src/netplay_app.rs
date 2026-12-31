@@ -20,8 +20,9 @@ use crate::{Action, App, BUILT_IN, Bios, CATCH_UP, Page, bindings, boot};
 
 /// How often to look for the others while waiting for them.
 const WAIT: Duration = Duration::from_millis(2);
-/// A console with more frames than this waiting to be run is behind.
-const BEHIND: usize = 3;
+/// A console with more frames than this waiting to be run is behind. Those
+/// left waiting come out of the time the others' input has to travel.
+const BEHIND: usize = 1;
 
 /// What a guest's deck shows for a disc that is not its own.
 fn host_disc_label() -> Disc {
@@ -219,7 +220,8 @@ impl App {
         if first {
             self.netplay_began();
         } else {
-            self.notify("A player joined.");
+            // Someone joined, or has the new disc now.
+            self.notify("A player is in step with you.");
         }
         Ok(())
     }
