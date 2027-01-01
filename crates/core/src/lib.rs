@@ -1,7 +1,7 @@
 //! PS1 emulation core.
 //!
 //! This crate must stay deterministic and free of window, audio, clock and
-//! thread dependencies. See `AGENTS.md`.
+//! thread dependencies.
 
 pub mod bus;
 pub mod cdrom;

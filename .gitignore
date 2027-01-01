@@ -30,3 +30,7 @@ Thumbs.db
 
 # Scratch files that stay on this computer
 /tmp/
+
+# Notes for coding agents, kept on this computer only
+/AGENTS.md
+/CLAUDE.md
