@@ -57,14 +57,17 @@ plays with their own controller 1 and the host's memory cards; a guest's own
 cards are not changed. A guest without the host's disc is sent it, which can
 take a while; it is kept in memory only and is gone when they stop. Windows may
 ask whether to allow the host on your network. While playing, the host opens
-and closes the lid and changes the disc for all; a disc a guest does not have
-is sent first, and the players wait for it. Loading a state is locked.
+and closes the lid and changes the disc for all; a guest without that disc is
+sent it while the others play on, and then joins in again. Loading a state is
+locked.
 
 The host's list of players says who holds which controller and who only
 watches, and can be changed at any time, the host's own place included. The
 first guest is player 2; for more than two players, turn on a multitap under
-**Controls**, and use a game that supports one. The game waits for those who
-hold a controller, never for those who watch.
+**Controls**, and use a game that supports one. For two players leave the
+multitap off. The host never waits for a guest: one whose network stalls has
+its buttons arrive late, and one that falls more than a second behind is given
+the game anew.
 
 That copy is still a copy: keeping it in memory does not make sharing a game
 legal. Play over netplay only with games you have the right to share, and
