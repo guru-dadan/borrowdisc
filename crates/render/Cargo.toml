@@ -9,10 +9,10 @@ publish.workspace = true
 
 [dependencies]
 borrowdisc-core = { path = "../core" }
-wgpu = { version = "30.0", default-features = false, features = ["std", "wgsl"] }
+wgpu = { version = "31.0", default-features = false, features = ["std", "wgsl"] }
 
 [dev-dependencies]
-wgpu = "30.0"
+wgpu = "31.0"
 
 [lints]
 workspace = true
